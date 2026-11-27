@@ -66,6 +66,7 @@ export default defineContentScript({
       galleryInstance = mount(GalleryApp, {
         target: container,
         props: {
+          onSendPage: () => sendCurrentTabToGdluxx(),
           onRegisterToggle: (toggle: () => void) => {
             galleryToggle = toggle;
           },
@@ -103,9 +104,9 @@ export default defineContentScript({
       else void openOverlay();
     };
 
-    const sendCurrentTabToGdluxx = async (): Promise<void> => {
+    const sendCurrentTabToGdluxx = async (): Promise<boolean> => {
       const settings = getSettings();
-      if (!settings) return;
+      if (!settings) return false;
 
       // Validate gdluxx configuration
       if (!settings.serverUrl || !settings.apiKey) {
@@ -114,7 +115,7 @@ export default defineContentScript({
           title: 'gdluxx Extension',
           message: "You haven't configured gdluxx URL and API Key in extension settings",
         });
-        return;
+        return false;
       }
 
       const tabUrl = window.location.href;
@@ -153,6 +154,7 @@ export default defineContentScript({
             message: response?.message || 'Failed to send URL to gdluxx',
           });
         }
+        return Boolean(response?.success);
       } catch (error) {
         const errorMessage = error instanceof Error ? error.message : String(error);
         await browser.runtime.sendMessage({
@@ -160,6 +162,7 @@ export default defineContentScript({
           title: 'gdluxx Extension',
           message: `Network error: ${errorMessage}`,
         });
+        return false;
       }
     };
 

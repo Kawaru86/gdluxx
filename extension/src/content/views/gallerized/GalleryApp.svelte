@@ -20,14 +20,17 @@
   import type { GalleryDisplayConfig } from '#src/content/types';
 
   interface Props {
+    onSendPage?: () => Promise<boolean>;
     onRegisterToggle?: (toggle: () => void) => void;
     onRegisterReinit?: (reinit: (url: string) => void) => void;
   }
 
-  const { onRegisterToggle, onRegisterReinit }: Props = $props();
+  const { onRegisterToggle, onRegisterReinit, onSendPage }: Props = $props();
 
   const extractionProfiles = createExtractionProfileStore();
   const sentHistory = createSentHistoryStore();
+  let pageUrl = $state(window.location.href);
+  const pageStatus = $derived(sentHistory.enabled ? sentHistory.statuses.get(pageUrl) : undefined);
   const store = createGallerizedStore(
     () => extractionProfiles.extraction,
     () => extractionProfiles.rules,
@@ -136,6 +139,7 @@
   onMount(async () => {
     onRegisterToggle?.(() => store.toggleGallery());
     onRegisterReinit?.((url) => {
+      pageUrl = url;
       store.closeGallery();
       reset();
       void extractionProfiles.initialize(url);
@@ -157,10 +161,14 @@
   });
 </script>
 
-<GalleryButton
-  {store}
-  {displayConfig}
-/>
+{#key pageUrl}
+  <GalleryButton
+    {onSendPage}
+    {pageStatus}
+    {store}
+    {displayConfig}
+  />
+{/key}
 {#if store.open}
   <GalleryModal
     {store}

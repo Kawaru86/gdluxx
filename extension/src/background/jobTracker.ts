@@ -179,7 +179,9 @@ export async function recordPendingBatch(
       pending.length > MAX_BATCHES ? pending.slice(pending.length - MAX_BATCHES) : pending;
     await writePendingBatches(trimmed);
 
-    await browser.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+    if (!(await browser.alarms.get(ALARM_NAME))) {
+  await browser.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
+}
   });
 }
 
@@ -189,7 +191,9 @@ export async function ensureAlarmIfPending(): Promise<void> {
   }
   const pending = await readPendingBatches();
   if (pending.length > 0) {
-    await browser.alarms.create(ALARM_NAME, { periodInMinutes: 1 });
+    if (!(await browser.alarms.get(ALARM_NAME))) {
+  await browser.alarms.create(ALARM_NAME, { periodInMinutes: 0.5 });
+}
   }
 }
 
@@ -278,7 +282,26 @@ async function bailOutJobsPolling(): Promise<void> {
   }
 }
 
+let activePoll: Promise<void> | null = null;
+let lastPoll = 0;
+
 export async function handleJobsAlarm(): Promise<void> {
+  if (activePoll) return activePoll;
+  if (Date.now() - lastPoll < 4500) return;
+  lastPoll = Date.now();
+  const run = (async () => {
+    if ((await readPendingBatches()).length === 0) return;
+    await pollPendingJobs();
+  })();
+  activePoll = run;
+  try {
+    await run;
+  } finally {
+    if (activePoll === run) activePoll = null;
+  }
+}
+
+async function pollPendingJobs(): Promise<void> {
   try {
     const compat = await getServerCompat();
     if (isBlocked(compat, 'jobs.polling')) {

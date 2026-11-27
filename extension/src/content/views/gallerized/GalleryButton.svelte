@@ -11,20 +11,66 @@
 <script lang="ts">
   import type { GallerizedStore } from '#stores/gallerizedStore.svelte';
   import type { GalleryDisplayConfig } from '#src/content/types';
+  import type { SentStatus } from '#utils/storageSentHistory';
+  import { useFloatingControls } from '#utils/floatingControls.svelte';
+  import browser from 'webextension-polyfill';
 
-  const { store, displayConfig }: { store: GallerizedStore; displayConfig: GalleryDisplayConfig } =
+  const { store, displayConfig, onSendPage, pageStatus }: { store: GallerizedStore; displayConfig: GalleryDisplayConfig; onSendPage?: () => Promise<boolean>; pageStatus?: SentStatus } =
     $props();
 
+  const controls = useFloatingControls();
   const corner = $derived(displayConfig.buttonCorner);
   const vEdge = $derived(corner.startsWith('top') ? 'top' : 'bottom');
   const hEdge = $derived(corner.endsWith('left') ? 'left' : 'right');
   const thumbSizes = $derived(displayConfig.thumbSizes);
+  let sendState = $state<'idle' | 'sending' | 'success' | 'error'>('idle');
+  const buttonStatus = $derived(
+    sendState === 'sending' ? 'sending' :
+    sendState === 'error' ? 'error' :
+    sendState === 'success' ? 'sent' : pageStatus,
+  );
+  const downloadTitle = $derived(
+    buttonStatus === 'success' ? 'Previous job completed successfully. Click to submit again.' :
+    buttonStatus === 'sent' ? 'Submitted; completion not yet confirmed.' :
+    buttonStatus === 'no_action' ? 'Previous job completed without downloading. Click to submit again.' :
+    buttonStatus === 'error' ? 'Previous submission or job failed. Click to retry.' :
+    'Send current page to gdluxx',
+  );
+  // Fast foreground refresh; the background alarm remains the fallback.
+  $effect(() => {
+    if (buttonStatus !== 'sent' || !controls.values.download) return;
+    const refresh = () => {
+      if (document.visibilityState === 'visible') {
+        void browser.runtime.sendMessage({ action: 'customRefreshPendingJobs' }).catch(() => {});
+      }
+    };
+    const timer = setInterval(refresh, 5000);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  });
+  async function sendPage(): Promise<void> {
+    if (!onSendPage || sendState !== 'idle') return;
+    sendState = 'sending';
+    try {
+      sendState = (await onSendPage()) ? 'success' : 'error';
+    } catch (error) {
+      console.error('gdluxx floating download failed', error);
+      sendState = 'error';
+    } finally {
+      setTimeout(() => { sendState = 'idle'; }, 1800);
+    }
+  }
 </script>
 
 <div
   id="gz-controls"
-  style="{vEdge}: 18px; {hEdge}: 18px; {vEdge === 'top' ? 'align-items: flex-start;' : ''}"
+  class:gz-compact={controls.values.compact}
+  style="{vEdge}: 18px; {hEdge}: 18px;"
 >
+  {#if controls.values.gallery || store.open}
   <div id="gz-sd">
     {#if store.sdOpen}
       <div
@@ -57,22 +103,57 @@
     </button>
   </div>
 
+  {/if}
+  {#if onSendPage && controls.values.download}
+    <button
+      id="gz-send-page"
+      class:sending={buttonStatus === 'sending'}
+      class:queued={buttonStatus === 'sent'}
+      class:downloaded={buttonStatus === 'success'}
+      class:skipped={buttonStatus === 'no_action'}
+      class:failed={buttonStatus === 'error'}
+      title={downloadTitle}
+      aria-label="Send current page to gdluxx"
+      disabled={sendState !== 'idle'}
+      onclick={(e) => { e.stopPropagation(); void sendPage(); }}
+    >
+      {#if controls.values.compact}
+        {#if buttonStatus === 'sending' || buttonStatus === 'sent'}&#8987;
+        {:else if buttonStatus === 'success'}&#10003;
+        {:else if buttonStatus === 'error'}!
+        {:else if buttonStatus === 'no_action'}&#8212;
+        {:else}<svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg>
+        {/if}
+      {:else if buttonStatus === 'sending'}Sending...
+      {:else if buttonStatus === 'sent'}Queued
+      {:else if buttonStatus === 'success'}&#10003; Downloaded
+      {:else if buttonStatus === 'no_action'}Skipped
+      {:else if buttonStatus === 'error'}Retry
+      {:else}<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12m-5-5 5 5 5-5M4 16v5h16v-5"/></svg> Download
+      {/if}
+    </button>
+  {/if}
+  {#if controls.values.gallery || store.open}
   <button
     id="gz-btn"
+    title={store.open ? 'Close gallery' : 'Open gallery'}
+    aria-label={store.open ? 'Close gallery' : 'Open gallery'}
     onclick={() => {
       store.closeSd();
       store.toggleGallery();
     }}
   >
-    {#if store.open}
+    {#if controls.values.compact}
+      {#if store.open}&#215;{:else}&#9638;{/if}
+    {:else if store.open}
       × Close
     {:else}
       🖼 Gallery
     {/if}
-    {#if store.urls !== null}
+    {#if !controls.values.compact && store.urls !== null}
       <span class="gz-badge">{store.urls.length}</span>
     {/if}
-    {#if store.accumulating}
+    {#if !controls.values.compact && store.accumulating}
       <span
         class="gz-badge gz-badge-acc"
         title="Accumulating while you scroll"
@@ -81,4 +162,6 @@
       </span>
     {/if}
   </button>
+  {/if}
 </div>
+

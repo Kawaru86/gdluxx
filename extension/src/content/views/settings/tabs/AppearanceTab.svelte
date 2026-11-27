@@ -10,6 +10,7 @@
 
 <script lang="ts">
   import { Button } from '#components/ui';
+  import { useFloatingControls } from '#utils/floatingControls.svelte';
   import type { HoverPreviewMode } from '#src/content/types';
   import ThemePreview from './ThemePreview.svelte';
 
@@ -27,6 +28,7 @@
   const { currentTheme, isFullscreen, onThemeChange, onToggleDisplayMode }: AppearanceTabProps =
     $props();
 
+  const controls = useFloatingControls();
   const allThemes = [
     'light',
     'dark',
@@ -70,6 +72,28 @@
 </script>
 
 <div class="mx-2 my-4">
+  <div class="card bg-base-200 mb-4 max-w-[640px] shadow-xl">
+    <div class="card-body">
+      <div class="card-title">Floating controls</div>
+      <p>Global preferences for the floating buttons on permitted websites.</p>
+      <label class="flex items-center justify-between gap-4">
+        <span>Show Download button</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={controls.values.download}
+          onchange={(event) => { const input = event.currentTarget; void controls.set('download', input.checked); }} />
+      </label>
+      <label class="flex items-center justify-between gap-4">
+        <span>Show Gallery and thumbnail size buttons</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={controls.values.gallery}
+          onchange={(event) => { const input = event.currentTarget; void controls.set('gallery', input.checked); }} />
+      </label>
+      <label class="flex items-center justify-between gap-4">
+        <span>Compact icon-only buttons</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={controls.values.compact}
+          onchange={(event) => { const input = event.currentTarget; void controls.set('compact', input.checked); }} />
+      </label>
+      {#if controls.error}<p class="text-error" role="alert">{controls.error}</p>{/if}
+    </div>
+  </div>
   <div class="card bg-base-200 mb-4 max-w-[640px] shadow-xl">
     <div class="card-body">
       <div class="card-title">Display Mode</div>

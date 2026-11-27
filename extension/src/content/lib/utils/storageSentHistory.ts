@@ -13,8 +13,8 @@ import { getValue, setValue, removeValue } from './storage';
 export const SENT_URLS_KEY = 'gdluxx_sent_urls';
 export const JOB_RESULTS_KEY = 'gdluxx_job_results';
 
-const MAX_SENT_HOSTS = 20;
-const MAX_SENT_URLS_PER_HOST = 500;
+const MAX_SENT_HOSTS = 50;
+const MAX_SENT_URLS_PER_HOST = 15000;
 
 export type SentStatus = 'sent' | 'success' | 'no_action' | 'error' | 'untracked';
 

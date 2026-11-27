@@ -35,6 +35,8 @@ import {
   type ProxyApiResult,
 } from '#src/background/apiProxy';
 import { captureCookiesForDomain } from '#src/background/cookieCapture';
+import { recordSentUrls } from '#utils/storageSentHistory';
+import { expandJobResults } from '#src/shared/jobResults';
 import {
   recordPendingBatch,
   handleJobsAlarm,
@@ -238,6 +240,7 @@ type ProxyMessage =
   | DeleteCookiesMessage;
 
 type MessageType =
+  | { action: 'customRefreshPendingJobs' }
   | SendUrlMessage
   | ShowNotificationMessage
   | SyncOverlayRegistrationMessage
@@ -426,6 +429,14 @@ export default defineBackground((): void => {
             } catch (error) {
               console.error('gdluxx: failed to record pending batch', error);
             }
+            try {
+              const accepted = expandJobResults([message.tabUrl], result.data?.results ?? [])
+                .filter((entry) => entry.success && entry.url === message.tabUrl)
+                .map(({ url, jobId }) => ({ url, jobId }));
+              await recordSentUrls(new URL(message.tabUrl).hostname, accepted);
+            } catch (error) {
+              console.error('gdluxx: failed to record current page history', error);
+            }
             let successMessage = result.message ?? 'URL sent successfully!';
             if (message.siteDirectory || message.customDirectory) {
               const target = [message.siteDirectory, message.customDirectory]
@@ -531,6 +542,16 @@ export default defineBackground((): void => {
       }
 
       switch (message.action) {
+        case 'customRefreshPendingJobs':
+          (async () => {
+            try {
+              await handleJobsAlarm();
+              sendResponse({ success: true, message: 'Job refresh finished' });
+            } catch (error) {
+              sendResponse({ success: false, message: String(error) });
+            }
+          })();
+          return true;
         case 'ping':
           (async () => {
             const result = await pingAndRecordCompat(message.serverUrl, message.apiKey);

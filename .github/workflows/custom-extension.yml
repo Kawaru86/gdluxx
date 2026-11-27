@@ -1,0 +1,84 @@
+name: Build Custom gdluxx Extension
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - custom-floating-download
+    tags:
+      - 'custom-v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+
+      - name: Install pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: 11.3.0
+          package_json_file: extension/package.json
+
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+
+      - name: Install dependencies
+        working-directory: extension
+        run: pnpm install --frozen-lockfile
+
+      - name: Type check
+        working-directory: extension
+        run: pnpm run typecheck
+
+      - name: Run tests
+        working-directory: extension
+        run: pnpm run test
+
+      - name: Build Chrome extension
+        working-directory: extension
+        run: pnpm run build:chrome
+
+      - name: Build Firefox extension
+        working-directory: extension
+        run: pnpm run build:firefox
+
+      - name: Package Chrome extension
+        run: |
+          cd extension/.output/chrome-mv3
+          zip -r ../../../gdluxx-custom-chrome.zip .
+
+      - name: Package Firefox extension
+        run: |
+          cd extension/.output/firefox-mv3
+          zip -r ../../../gdluxx-custom-firefox.zip .
+
+      - name: Upload Chrome artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdluxx-custom-chrome
+          path: gdluxx-custom-chrome.zip
+
+      - name: Upload Firefox artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gdluxx-custom-firefox
+          path: gdluxx-custom-firefox.zip
+
+      - name: Publish tagged release
+        if: startsWith(github.ref, 'refs/tags/custom-v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "$GITHUB_REF_NAME" \
+            gdluxx-custom-chrome.zip \
+            gdluxx-custom-firefox.zip \
+            --title "gdluxx Custom Extension $GITHUB_REF_NAME" \
+            --generate-notes

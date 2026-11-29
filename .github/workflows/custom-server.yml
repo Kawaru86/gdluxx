@@ -1,0 +1,85 @@
+name: Build Custom gdluxx Server
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - custom-server-controls
+
+permissions:
+  contents: read
+
+concurrency:
+  group: custom-server-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Install Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Install pnpm
+        run: npm install --global pnpm@11.3.0
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+      - name: TypeScript and Svelte checks
+        run: pnpm run check
+      - name: Queue and process suspension tests
+        run: pnpm exec vitest run tests/process-suspension.test.ts tests/job-queue.test.ts tests/job-retry.test.ts tests/command-executor-spawn-failure.test.ts
+      - name: Full server test suite
+        run: pnpm exec vitest run
+      - name: Build server
+        run: pnpm run build
+
+  publish:
+    needs: test
+    if: github.ref == 'refs/heads/custom-server-controls'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runtime: runtime-base
+            tag: custom-dev
+          - runtime: runtime-ffmpeg
+            tag: custom-dev-ffmpeg
+    steps:
+      - name: Checkout source
+        uses: actions/checkout@v4
+      - name: Set image name
+        id: image
+        shell: bash
+        run: echo "name=ghcr.io/${GITHUB_REPOSITORY,,}" >> "$GITHUB_OUTPUT"
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@v3
+      - name: Log in to GitHub Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and publish image
+        uses: docker/build-push-action@v6
+        with:
+          context: .
+          platforms: linux/amd64
+          push: true
+          build-args: |
+            PNPM_VERSION=11.3.0
+            RUNTIME=${{ matrix.runtime }}
+          tags: |
+            ${{ steps.image.outputs.name }}:${{ matrix.tag }}
+            ${{ steps.image.outputs.name }}:${{ matrix.tag }}-${{ github.sha }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.revision=${{ github.sha }}
+          cache-from: type=gha,scope=${{ matrix.runtime }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.runtime }}

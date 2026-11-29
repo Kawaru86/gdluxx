@@ -11,7 +11,13 @@
 import { serverLogger as logger } from '$lib/server/logger';
 import { GALLERY_DL_MODE } from '$lib/server/galleryDlMode';
 import type { GalleryDlMode } from '$lib/types/gallery-dl-mode';
-import { readRunningPayloads, readWaitingJobs, reserveWaitingJob } from './jobsManager';
+import {
+  readRunningPayloads,
+  readWaitingJobs,
+  reserveWaitingJob,
+  readQueuePaused,
+  writeQueuePaused,
+} from './jobsManager';
 import { JOB_QUEUE_CONFIG, type JobQueueConfig } from './jobQueueConfig';
 import {
   parseQueuedExecution,
@@ -31,9 +37,19 @@ function runningHosts(rawPayload: string | null, policy: GalleryDlMode): string[
   return parsed.ok ? queuedExecutionHosts(parsed.payload) : [];
 }
 
-export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
+interface QueuePauseStorage {
+  read: () => boolean;
+  write: (paused: boolean) => void;
+}
+
+export function createJobQueue(
+  config: JobQueueConfig,
+  policy: GalleryDlMode,
+  storage?: QueuePauseStorage,
+) {
   let handlers: JobQueueHandlers | undefined;
   let ready = false;
+  let paused = false;
   let draining = false;
   let drainAgain = false;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
@@ -73,6 +89,9 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
     payload: QueuedExecution,
     hosts: string[],
   ): void {
+    if (paused) {
+      return;
+    }
     const startTime = Date.now();
     if (!reserveWaitingJob(id, startTime)) {
       return;
@@ -92,6 +111,9 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
    * status right after queueing it.
    */
   async function drainOnce(activeHandlers: JobQueueHandlers): Promise<boolean> {
+    if (paused) {
+      return false;
+    }
     const running = readRunningPayloads().map((job) => runningHosts(job.queuePayload, policy));
     if (running.length >= config.maxConcurrent) {
       return false;
@@ -100,6 +122,9 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
     const now = Date.now();
     let earliestWaitMs: number | null = null;
     for (const job of readWaitingJobs()) {
+      if (paused) {
+        return false;
+      }
       const parsed = parseQueuedExecution(job.queuePayload, policy);
       if (!parsed.ok) {
         logger.warn(`Refusing to start queued job ${job.id}: ${parsed.reason}`);
@@ -118,13 +143,32 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
       }
     }
 
-    if (earliestWaitMs !== null) {
+    if (!paused && earliestWaitMs !== null) {
       scheduleRetry(earliestWaitMs);
     }
     return false;
   }
 
   const queue = {
+    isPaused(): boolean {
+      return paused;
+    },
+
+    pause(): void {
+      storage?.write(true);
+      paused = true;
+      drainAgain = false;
+      if (retryTimer) {
+        clearTimeout(retryTimer);
+        retryTimer = undefined;
+      }
+    },
+
+    resume(): void {
+      storage?.write(false);
+      paused = false;
+      void queue.drain();
+    },
     registerHandlers(nextHandlers: JobQueueHandlers): void {
       handlers = nextHandlers;
       if (ready) {
@@ -133,13 +177,21 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
     },
 
     markReady(): void {
+      if (!ready && storage) {
+        try {
+          paused = storage.read();
+        } catch (error) {
+          paused = true;
+          logger.error('Could not restore queue state; queue paused for safety:', error);
+        }
+      }
       ready = true;
       void queue.drain();
     },
 
     async drain(): Promise<void> {
       const activeHandlers = handlers;
-      if (!activeHandlers || !ready) {
+      if (!activeHandlers || !ready || paused) {
         return;
       }
       if (draining) {
@@ -155,7 +207,7 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
           } catch (error) {
             logger.error('Job queue pass failed:', error);
           }
-        } while (drainAgain);
+        } while (drainAgain && !paused);
       } finally {
         draining = false;
       }
@@ -175,4 +227,7 @@ export function createJobQueue(config: JobQueueConfig, policy: GalleryDlMode) {
 
 export type JobQueue = ReturnType<typeof createJobQueue>;
 
-export const jobQueue: JobQueue = createJobQueue(JOB_QUEUE_CONFIG, GALLERY_DL_MODE);
+export const jobQueue: JobQueue = createJobQueue(JOB_QUEUE_CONFIG, GALLERY_DL_MODE, {
+  read: () => readQueuePaused(),
+  write: (paused) => writeQueuePaused(paused),
+});

@@ -12,6 +12,7 @@ import { afterEach, describe, expect, test, vi } from 'vitest';
 import { resolveJobQueueConfig, type JobQueueConfig } from '../src/lib/server/jobs/jobQueueConfig';
 import { createJobQueue, type JobQueueHandlers } from '../src/lib/server/jobs/jobQueue';
 import * as queuedExecution from '../src/lib/server/jobs/queuedExecution';
+import { readQueuePaused, writeQueuePaused } from '../src/lib/server/jobs/jobsManager';
 import type { GalleryDlMode } from '../src/lib/types/gallery-dl-mode';
 
 const { db } = await vi.hoisted(async () => {
@@ -330,5 +331,106 @@ describe('job queue dispatch', () => {
     await settle();
 
     expect(started).toEqual(['kept', 'next']);
+  });
+});
+
+describe('custom queue pause controls', () => {
+  const storage = { read: readQueuePaused, write: writeQueuePaused };
+
+  afterEach(() => {
+    writeQueuePaused(false);
+  });
+
+  test('holds new jobs while paused and resumes them in FIFO order', async () => {
+    const { queue, started } = startQueue({ ...NO_LIMITS, maxConcurrent: 1 });
+    queue.pause();
+    addWaitingJob('first', payloadFor('https://a.test/1'));
+    addWaitingJob('second', payloadFor('https://a.test/2'));
+    queue.capacityChanged();
+    await settle();
+    expect(queue.isPaused()).toBe(true);
+    expect(started).toEqual([]);
+    expect(statusOf('first')).toBe('waiting');
+    queue.resume();
+    await settle();
+    expect(queue.isPaused()).toBe(false);
+    expect(started).toEqual(['first']);
+    finishJob('first');
+    queue.capacityChanged();
+    await settle();
+    expect(started).toEqual(['first', 'second']);
+  });
+
+  test('allows active jobs to finish without starting a replacement', async () => {
+    addWaitingJob('active', payloadFor('https://a.test/1'));
+    addWaitingJob('next', payloadFor('https://a.test/2'));
+    const { queue, started } = startQueue({ ...NO_LIMITS, maxConcurrent: 1 });
+    await settle();
+    queue.pause();
+    expect(statusOf('active')).toBe('running');
+    finishJob('active');
+    queue.capacityChanged();
+    await settle();
+    expect(statusOf('active')).toBe('success');
+    expect(statusOf('next')).toBe('waiting');
+    expect(started).toEqual(['active']);
+    queue.resume();
+    await settle();
+    expect(started).toEqual(['active', 'next']);
+  });
+
+  test('clears a scheduled host-delay retry when paused', async () => {
+    vi.useFakeTimers();
+    try {
+      addWaitingJob('first', payloadFor('https://a.test/1'));
+      addWaitingJob('second', payloadFor('https://a.test/2'));
+      const { queue, started } = startQueue({ ...NO_LIMITS, sameHostDelayMs: 1000 });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(started).toEqual(['first']);
+      queue.pause();
+      await vi.advanceTimersByTimeAsync(2000);
+      expect(started).toEqual(['first']);
+      queue.resume();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(started).toEqual(['first', 'second']);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test('restores a persisted pause before dispatch on a new scheduler', async () => {
+    const original = createJobQueue(NO_LIMITS, 'restricted', storage);
+    original.markReady();
+    original.pause();
+    expect(readQueuePaused()).toBe(true);
+    addWaitingJob('pending', payloadFor('https://a.test/1'));
+    const restored = createJobQueue(NO_LIMITS, 'restricted', storage);
+    const start = vi.fn(async () => undefined);
+    restored.registerHandlers({ start, fail: vi.fn(async () => undefined) });
+    restored.markReady();
+    await settle();
+    expect(restored.isPaused()).toBe(true);
+    expect(start).not.toHaveBeenCalled();
+    restored.resume();
+    await settle();
+    expect(readQueuePaused()).toBe(false);
+    expect(start).toHaveBeenCalledTimes(1);
+    expect(statusOf('pending')).toBe('running');
+  });
+
+  test('fails closed if persisted state cannot be read', async () => {
+    addWaitingJob('pending', payloadFor('https://a.test/1'));
+    const queue = createJobQueue(NO_LIMITS, 'restricted', {
+      read: () => {
+        throw new Error('storage unavailable');
+      },
+      write: vi.fn(),
+    });
+    const start = vi.fn(async () => undefined);
+    queue.registerHandlers({ start, fail: vi.fn(async () => undefined) });
+    queue.markReady();
+    await settle();
+    expect(queue.isPaused()).toBe(true);
+    expect(start).not.toHaveBeenCalled();
   });
 });

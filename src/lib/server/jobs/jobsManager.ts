@@ -15,6 +15,30 @@ import type { JobListItem, JobStatus, JobsSummary } from '$lib/types/jobs';
 
 const db = openDatabase();
 
+// A separate singleton table leaves existing job and settings schemas untouched.
+function ensureQueueStateTable(): void {
+  db.exec(`CREATE TABLE IF NOT EXISTS custom_queue_state (
+    id INTEGER PRIMARY KEY CHECK (id = 1),
+    paused INTEGER NOT NULL CHECK (paused IN (0, 1))
+  )`);
+}
+
+export function readQueuePaused(): boolean {
+  ensureQueueStateTable();
+  const row = db.prepare('SELECT paused FROM custom_queue_state WHERE id = 1').get() as
+    | { paused: number }
+    | undefined;
+  return row?.paused === 1;
+}
+
+export function writeQueuePaused(paused: boolean): void {
+  ensureQueueStateTable();
+  db.prepare(
+    `INSERT INTO custom_queue_state (id, paused) VALUES (1, ?)
+    ON CONFLICT(id) DO UPDATE SET paused = excluded.paused`,
+  ).run(paused ? 1 : 0);
+}
+
 function getCurrentTimestamp(): number {
   return Date.now();
 }

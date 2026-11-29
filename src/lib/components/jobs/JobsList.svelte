@@ -34,6 +34,69 @@
 
   const { initialJobs = [], initialTotal = 0 }: Props = $props();
 
+  let queuePaused = $state<boolean | null>(null);
+  let queueBusy = $state(false);
+  let queueReading = false;
+  let queueRevision = 0;
+  let queueDisposed = false;
+
+  async function readQueueState(response: Response): Promise<boolean> {
+    if (!response.ok) throw new Error(`Queue request failed (${response.status})`);
+    const result = await response.json();
+    if (typeof result.paused !== 'boolean') throw new Error('Invalid queue response');
+    return result.paused;
+  }
+
+  async function refreshQueueState(): Promise<void> {
+    if (queueBusy || queueReading || queueDisposed) return;
+    queueReading = true;
+    const revision = queueRevision;
+    try {
+      const paused = await readQueueState(
+        await fetch(resolve('/api/jobs/queue'), { cache: 'no-store' }),
+      );
+      if (!queueDisposed && revision === queueRevision) queuePaused = paused;
+    } catch {
+      if (!queueDisposed && revision === queueRevision) queuePaused = null;
+    } finally {
+      queueReading = false;
+    }
+  }
+
+  async function toggleQueue(): Promise<void> {
+    if (queueBusy || queuePaused === null) return;
+    const target = !queuePaused;
+    queueBusy = true;
+    queueRevision++;
+    try {
+      const paused = await readQueueState(
+        await fetch(resolve('/api/jobs/queue'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ paused: target }),
+        }),
+      );
+      if (!queueDisposed) {
+        queuePaused = paused;
+        toastStore.success(
+          paused ? 'Queue paused' : 'Queue resumed',
+          paused ? 'Running jobs will finish normally.' : 'Waiting jobs can start again.',
+        );
+      }
+    } catch (error) {
+      if (!queueDisposed) {
+        queuePaused = null;
+        toastStore.error(
+          'Queue control failed',
+          error instanceof Error ? error.message : 'Unknown error',
+        );
+      }
+    } finally {
+      queueBusy = false;
+      if (queuePaused === null) void refreshQueueState();
+    }
+  }
+
   let showDeleteConfirm = $state(false);
   let retryingFailedJobs = $state(false);
   let deleteAction = $state<'single' | 'all' | 'selected'>('all');
@@ -223,6 +286,13 @@
   // the summary and reconnect to any running jobs.
   onMount(() => {
     jobStore.initializeWithJobs(initialJobs, initialTotal);
+    queueDisposed = false;
+    void refreshQueueState();
+    const timer = setInterval(() => void refreshQueueState(), 5000);
+    return () => {
+      queueDisposed = true;
+      clearInterval(timer);
+    };
   });
 </script>
 
@@ -238,6 +308,39 @@
           </span>
         {/if}
       </h2>
+    </div>
+
+    <!-- Global queue controls -->
+    <div
+      class="bg-surface-elevated border-strong mb-4 flex flex-wrap items-center justify-between gap-3 rounded-surface border px-3 py-2"
+    >
+      <div aria-live="polite">
+        <div class="flex items-center gap-2 font-medium text-foreground">
+          <span
+            class={`h-2 w-2 rounded-full ${queuePaused === null ? 'bg-muted-foreground' : queuePaused ? 'bg-warning' : 'bg-success'}`}
+          ></span>
+          {queuePaused === null
+            ? 'Queue status unavailable'
+            : queuePaused
+              ? 'Queue paused'
+              : 'Queue active'}
+        </div>
+        <p class="text-xs text-muted-foreground">
+          {queuePaused === true
+            ? 'Running jobs will finish. Waiting jobs will not start.'
+            : queuePaused === false
+              ? 'Downloads start when queue capacity allows.'
+              : 'Checking server queue status...'}
+        </p>
+      </div>
+      <Button
+        variant="outline-primary"
+        size="sm"
+        onclick={toggleQueue}
+        disabled={queueBusy || queuePaused === null}
+      >
+        {queueBusy ? 'Updating...' : queuePaused ? 'Resume Queue' : 'Pause Queue'}
+      </Button>
     </div>
 
     <!-- Statistics -->

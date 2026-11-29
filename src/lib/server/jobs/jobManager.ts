@@ -39,6 +39,7 @@ import {
 } from '$lib/types/jobs';
 import { GALLERY_DL_MODE } from '$lib/server/galleryDlMode';
 import { jobQueue } from './jobQueue';
+import { captureProcessIdentity, signalJobGroup, type ProcessIdentity } from './processSuspension';
 import { parseQueuedExecution, type QueuedExecution } from './queuedExecution';
 
 export interface JobOutput {
@@ -62,6 +63,8 @@ export interface Job {
   retriedByJobId?: string;
   retryable: boolean;
   process?: IPty;
+  processIdentity?: ProcessIdentity;
+  suspended?: boolean;
   subscribers: Set<ReadableStreamDefaultController<Uint8Array>>;
 }
 
@@ -357,6 +360,26 @@ class JobManager {
       return false;
     }
     job.process = process;
+    job.processIdentity = captureProcessIdentity(process.pid);
+    return true;
+  }
+
+  getProcessControlState(): { supported: boolean; pausedIds: string[]; controllableIds: string[] } {
+    const active = [...this.jobs.values()].filter((job) => job.status === 'running');
+    return {
+      supported: process.platform === 'linux',
+      pausedIds: active.filter((job) => job.suspended).map((job) => job.id),
+      controllableIds: active.filter((job) => job.processIdentity).map((job) => job.id),
+    };
+  }
+
+  setJobSuspended(id: string, suspended: boolean): boolean {
+    const job = this.jobs.get(id);
+    if (!job || job.status !== 'running' || !job.processIdentity) return false;
+    if (Boolean(job.suspended) === suspended) return true;
+    signalJobGroup(job.processIdentity, suspended ? 'SIGSTOP' : 'SIGCONT');
+    job.suspended = suspended;
+    logger.info(`Job ${id} ${suspended ? 'suspended' : 'resumed'}`);
     return true;
   }
 
@@ -586,11 +609,19 @@ class JobManager {
 
   private terminateInMemoryJob(job: Job): void {
     if (job.process && job.status === 'running') {
-      try {
-        job.process.kill();
-        logger.info(`Killed process for job ${job.id}`);
-      } catch (error) {
-        logger.error(`Failed to kill process for job ${job.id}:`, error);
+      if (job.suspended) {
+        // A stopped process cannot handle a normal termination signal.
+        // Do not discard the job if signalling its verified group fails.
+        if (!job.processIdentity) throw new Error('Missing suspended process identity');
+        signalJobGroup(job.processIdentity, 'SIGKILL');
+        job.suspended = false;
+      } else {
+        try {
+          job.process.kill();
+          logger.info(`Killed process for job ${job.id}`);
+        } catch (error) {
+          logger.error(`Failed to kill process for job ${job.id}:`, error);
+        }
       }
     }
     for (const controller of job.subscribers) {

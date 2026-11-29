@@ -80,6 +80,8 @@ export class RetryJobError extends Error {
 
 class JobManager {
   private jobs = new Map<string, Job>();
+  // Runtime only: processes cannot survive a server restart.
+  private allJobsHeld = false;
   private readonly MAX_OUTPUT_LINES: number = 10000;
   private readonly initializationPromise: Promise<void>;
 
@@ -361,16 +363,72 @@ class JobManager {
     }
     job.process = process;
     job.processIdentity = captureProcessIdentity(process.pid);
+    if (this.allJobsHeld && job.status === 'running') {
+      // A reservation may have been made before Pause All, while cookie/config
+      // preparation was still awaiting I/O. Keep the process tracked even if
+      // suspension fails; the API will expose it as not suspended.
+      try {
+        if (!this.setJobSuspended(id, true)) {
+          logger.warn(`Job ${id} attached during Pause All but cannot be suspended`);
+        }
+      } catch (error) {
+        logger.warn(`Job ${id} attached during Pause All but suspension failed:`, error);
+      }
+    }
     return true;
   }
 
-  getProcessControlState(): { supported: boolean; pausedIds: string[]; controllableIds: string[] } {
+  isAllJobsHeld(): boolean {
+    return this.allJobsHeld;
+  }
+
+  getProcessControlState(): {
+    supported: boolean;
+    pausedIds: string[];
+    controllableIds: string[];
+    allHeld: boolean;
+    queuePaused: boolean;
+    pendingIds: string[];
+    unpausedIds: string[];
+  } {
     const active = [...this.jobs.values()].filter((job) => job.status === 'running');
     return {
       supported: process.platform === 'linux',
       pausedIds: active.filter((job) => job.suspended).map((job) => job.id),
       controllableIds: active.filter((job) => job.processIdentity).map((job) => job.id),
+      allHeld: this.allJobsHeld,
+      queuePaused: jobQueue.isPaused(),
+      pendingIds: this.allJobsHeld ? active.filter((job) => !job.process).map((job) => job.id) : [],
+      unpausedIds: this.allJobsHeld
+        ? active.filter((job) => job.process && !job.suspended).map((job) => job.id)
+        : [],
     };
+  }
+
+  setAllJobsSuspended(suspended: boolean): string[] {
+    if (process.platform !== 'linux') throw new Error('Process suspension requires Linux.');
+    // Persist the queue hold before sending any signals. There are no awaits
+    // between the hold, the snapshot and the signals.
+    jobQueue.pause();
+    if (suspended) this.allJobsHeld = true;
+    const failures: string[] = [];
+    for (const job of this.jobs.values()) {
+      if (job.status !== 'running') continue;
+      if (suspended && !job.process) continue; // setJobProcess will apply the hold
+      if (!suspended && !job.suspended) continue;
+      try {
+        if (!this.setJobSuspended(job.id, suspended)) failures.push(job.id);
+      } catch (error) {
+        failures.push(job.id);
+        logger.warn(`Bulk process control failed for job ${job.id}:`, error);
+      }
+    }
+    if (!suspended && failures.length === 0) {
+      // Do not reopen dispatch if a resume failed. A retry can resume the rest.
+      jobQueue.resume();
+      this.allJobsHeld = false;
+    }
+    return failures;
   }
 
   setJobSuspended(id: string, suspended: boolean): boolean {

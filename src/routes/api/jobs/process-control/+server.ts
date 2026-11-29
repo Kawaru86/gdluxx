@@ -6,8 +6,13 @@ import { requireUser } from '$lib/server/auth/requireUser';
 import { jobManager } from '$lib/server/jobs/jobManager';
 import { serverLogger as logger } from '$lib/server/logger';
 
-function stateResponse(): Response {
-  return json(jobManager.getProcessControlState(), { headers: { 'Cache-Control': 'no-store' } });
+function stateResponse(failedIds: string[] = []): Response {
+  return json(
+    { ...jobManager.getProcessControlState(), failedIds },
+    {
+      headers: { 'Cache-Control': 'no-store' },
+    },
+  );
 }
 
 export const GET: RequestHandler = async ({ locals }) => {
@@ -20,11 +25,14 @@ export const GET: RequestHandler = async ({ locals }) => {
   }
 };
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async ({ request, locals, url }) => {
   requireUser(locals);
   try {
     if (process.platform !== 'linux')
       return createApiError('Process suspension requires Linux.', 409);
+    const origin = request.headers.get('origin');
+    if (origin !== null && origin !== url.origin)
+      return createApiError('Invalid request origin.', 403);
     if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
       return createApiError('Expected application/json.', 415);
     }
@@ -32,16 +40,23 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     if (
       !body ||
       typeof body !== 'object' ||
-      !('jobId' in body) ||
-      typeof body.jobId !== 'string' ||
       !('paused' in body) ||
       typeof body.paused !== 'boolean'
     ) {
-      return createApiError('Expected jobId and boolean paused.', 400);
+      return createApiError('Expected a boolean paused field.', 400);
+    }
+    const all = 'all' in body && body.all === true;
+    const jobId = 'jobId' in body && typeof body.jobId === 'string' ? body.jobId : undefined;
+    if ((all && 'jobId' in body) || (!all && (!jobId || 'all' in body))) {
+      return createApiError('Specify either all: true or a jobId.', 400);
     }
     await jobManager.whenReady();
+    if (all) return stateResponse(jobManager.setAllJobsSuspended(body.paused));
+    if (!body.paused && jobManager.isAllJobsHeld()) {
+      return createApiError('Use Resume All to release the global download hold.', 409);
+    }
     try {
-      if (!jobManager.setJobSuspended(body.jobId, body.paused)) {
+      if (!jobManager.setJobSuspended(jobId!, body.paused)) {
         return createApiError('Job is not running or its process cannot be controlled yet.', 409);
       }
     } catch (error) {

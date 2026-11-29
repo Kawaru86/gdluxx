@@ -19,6 +19,7 @@
   import type { JobListItem, JobStatus } from '$lib/types/jobs';
   import { getStatusColor, getStatusText } from '$lib/utils/jobStatus';
   import { toastStore } from '$lib/stores/toast';
+  import { readProcessControls, type ProcessControlState } from '$lib/client/processControl';
 
   const tooltip = $state({
     visible: false,
@@ -39,6 +40,70 @@
   let queueReading = false;
   let queueRevision = 0;
   let queueDisposed = false;
+  let processState = $state<ProcessControlState | null>(null);
+  let processBusy = $state(false);
+  let processReading = false;
+  let processRevision = 0;
+
+  function isPausedJob(job: JobListItem): boolean {
+    return job.status === 'running' && Boolean(processState?.pausedIds.includes(job.id));
+  }
+
+  async function refreshProcessState(): Promise<void> {
+    if (queueDisposed || processBusy || processReading) return;
+    processReading = true;
+    const revision = processRevision;
+    try {
+      const state = await readProcessControls();
+      if (!queueDisposed && revision === processRevision) processState = state;
+    } catch {
+      if (!queueDisposed && revision === processRevision) processState = null;
+    } finally {
+      processReading = false;
+    }
+  }
+
+  async function changeProcesses(paused: boolean, jobId?: string): Promise<void> {
+    if (queueDisposed || processBusy || queueBusy || !processState?.supported) return;
+    processBusy = true;
+    processRevision++;
+    queueRevision++;
+    try {
+      const state = await readProcessControls(jobId ? { jobId, paused } : { all: true, paused });
+      if (queueDisposed) return;
+      processState = state;
+      queuePaused = state.queuePaused;
+      if (state.failedIds.length || (paused && state.unpausedIds.length)) {
+        toastStore.warning(
+          'Some downloads could not be controlled',
+          'Check the paused and running counts. The queue remains held.',
+        );
+      } else if (state.pendingIds.length) {
+        toastStore.warning(
+          'Pause requested',
+          'Starting downloads will be suspended when their processes attach.',
+        );
+      } else {
+        toastStore.success(
+          paused ? 'Pause requested' : 'Resumed',
+          jobId ? 'Download control updated.' : 'Global download control updated.',
+        );
+      }
+    } catch (error) {
+      if (!queueDisposed) {
+        processState = null;
+        queuePaused = null;
+        toastStore.error(
+          'Download control failed',
+          error instanceof Error ? error.message : 'Unknown error',
+        );
+      }
+    } finally {
+      processBusy = false;
+      void refreshProcessState();
+      void refreshQueueState();
+    }
+  }
 
   async function readQueueState(response: Response): Promise<boolean> {
     if (!response.ok) throw new Error(`Queue request failed (${response.status})`);
@@ -48,7 +113,7 @@
   }
 
   async function refreshQueueState(): Promise<void> {
-    if (queueBusy || queueReading || queueDisposed) return;
+    if (queueBusy || processBusy || queueReading || queueDisposed) return;
     queueReading = true;
     const revision = queueRevision;
     try {
@@ -64,7 +129,7 @@
   }
 
   async function toggleQueue(): Promise<void> {
-    if (queueBusy || queuePaused === null) return;
+    if (queueBusy || processBusy || processState?.allHeld || queuePaused === null) return;
     const target = !queuePaused;
     queueBusy = true;
     queueRevision++;
@@ -152,7 +217,9 @@
       case 'waiting':
         return 'Job is waiting for queue capacity...';
       case 'running':
-        return 'Job is currently downloading...';
+        return isPausedJob(job)
+          ? 'Download process is suspended; it still occupies a queue slot.'
+          : 'Job is currently downloading...';
       case 'success':
         return `Completed successfully with ${job.downloadCount} file(s) downloaded${job.skipCount > 0 ? ` and ${job.skipCount} file(s) skipped` : ''}`;
       case 'no_action':
@@ -288,7 +355,11 @@
     jobStore.initializeWithJobs(initialJobs, initialTotal);
     queueDisposed = false;
     void refreshQueueState();
-    const timer = setInterval(() => void refreshQueueState(), 5000);
+    void refreshProcessState();
+    const timer = setInterval(() => {
+      void refreshQueueState();
+      void refreshProcessState();
+    }, 5000);
     return () => {
       queueDisposed = true;
       clearInterval(timer);
@@ -326,21 +397,58 @@
               : 'Queue active'}
         </div>
         <p class="text-xs text-muted-foreground">
-          {queuePaused === true
-            ? 'Running jobs will finish. Waiting jobs will not start.'
-            : queuePaused === false
-              ? 'Downloads start when queue capacity allows.'
-              : 'Checking server queue status...'}
+          {processState?.allHeld
+            ? 'Global hold: use Resume All to release it.'
+            : queuePaused === true
+              ? 'Running jobs will finish. Waiting jobs will not start.'
+              : queuePaused === false
+                ? 'Downloads start when queue capacity allows.'
+                : 'Checking server queue status...'}
         </p>
       </div>
-      <Button
-        variant="outline-primary"
-        size="sm"
-        onclick={toggleQueue}
-        disabled={queueBusy || queuePaused === null}
-      >
-        {queueBusy ? 'Updating...' : queuePaused ? 'Resume Queue' : 'Pause Queue'}
-      </Button>
+      <div class="flex flex-wrap items-center gap-2">
+        {#if processState?.supported}
+          <span
+            class="text-xs text-warning"
+            aria-live="polite"
+          >
+            {processState.pausedIds.length} paused
+            {#if processState.pendingIds.length}
+              | {processState.pendingIds.length} starting{/if}
+            {#if processState.unpausedIds.length}
+              | {processState.unpausedIds.length} not suspended{/if}
+          </span>
+          <Button
+            variant="outline-primary"
+            size="sm"
+            onclick={() => changeProcesses(true)}
+            disabled={processBusy || queueBusy}
+          >
+            Pause All
+          </Button>
+          <Button
+            variant="outline-primary"
+            size="sm"
+            onclick={() => changeProcesses(false)}
+            disabled={processBusy || queueBusy}
+          >
+            Resume All
+          </Button>
+        {:else if processState && !processState.supported}
+          <span class="text-xs text-muted-foreground">Active suspension requires Linux</span>
+        {/if}
+        <Button
+          variant="outline-primary"
+          size="sm"
+          onclick={toggleQueue}
+          disabled={queueBusy ||
+            processBusy ||
+            Boolean(processState?.allHeld) ||
+            queuePaused === null}
+        >
+          {queueBusy ? 'Updating...' : queuePaused ? 'Resume Queue' : 'Pause Queue'}
+        </Button>
+      </div>
     </div>
 
     <!-- Statistics -->
@@ -590,7 +698,7 @@
                 <div class="mb-1 flex items-center gap-2">
                   <!-- status circle -->
                   <div
-                    class={`h-3 w-3 cursor-help rounded-full transition-transform hover:scale-125 ${getStatusColor(job.status, { emphasized: true })}`}
+                    class={`h-3 w-3 cursor-help rounded-full transition-transform hover:scale-125 ${isPausedJob(job) ? 'bg-warning' : getStatusColor(job.status, { emphasized: true })}`}
                     onmouseenter={(e) => showTooltip(e, getStatusTooltip(job))}
                     onmouseleave={hideTooltip}
                     role="tooltip"
@@ -598,7 +706,9 @@
                   ></div>
                   <!-- Job status text -->
                   <span class="text-sm font-medium text-primary">
-                    {#if getStatusText(job.status) === 'Skips'}
+                    {#if isPausedJob(job)}
+                      <span class="text-warning">Paused</span>
+                    {:else if getStatusText(job.status) === 'Skips'}
                       <span class="text-warning"> Skipped </span>
                     {:else}
                       <span
@@ -681,6 +791,19 @@
                 </span>
               {/if}
             </div>
+          {/if}
+          {#if job.status === 'running' && processState?.supported}
+            <Button
+              variant="outline-primary"
+              size="sm"
+              onclick={() => changeProcesses(!isPausedJob(job), job.id)}
+              disabled={processBusy ||
+                queueBusy ||
+                !processState.controllableIds.includes(job.id) ||
+                (isPausedJob(job) && processState.allHeld)}
+            >
+              {isPausedJob(job) ? 'Resume' : 'Pause'}
+            </Button>
           {/if}
           <button
             onclick={(e) => deleteJob(e, job.id)}

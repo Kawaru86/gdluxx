@@ -22,9 +22,12 @@ export const GET: RequestHandler = async ({ locals }) => {
   }
 };
 
-export const POST: RequestHandler = async ({ request, locals }) => {
+export const POST: RequestHandler = async ({ request, locals, url }) => {
   requireUser(locals);
   try {
+    const origin = request.headers.get('origin');
+    if (origin !== null && origin !== url.origin)
+      return createApiError('Invalid request origin.', 403);
     if (request.headers.get('content-type')?.split(';')[0].trim() !== 'application/json') {
       return createApiError('Expected application/json.', 415);
     }
@@ -41,6 +44,9 @@ export const POST: RequestHandler = async ({ request, locals }) => {
     if (body.paused) {
       jobQueue.pause();
     } else {
+      if (jobManager.isAllJobsHeld()) {
+        return createApiError('Use Resume All to release the global download hold.', 409);
+      }
       jobQueue.resume();
     }
     return queueResponse();

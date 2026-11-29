@@ -58,3 +58,80 @@ describe('process suspension', () => {
     },
   );
 });
+
+test.skipIf(process.platform !== 'linux')(
+  'suspends a real node-pty job and its child',
+  async () => {
+    const { spawn: spawnPty } = await import('@homebridge/node-pty-prebuilt-multiarch');
+    const { readFileSync } = await import('node:fs');
+    const script = `const {spawn}=require('node:child_process');
+    const child=spawn(process.execPath,['-e','setInterval(()=>{},1000)'],{stdio:'ignore'});
+    console.log('CHILD_PID='+child.pid); setInterval(()=>{},1000);`;
+    const pty = spawnPty(process.execPath, ['-e', script], {
+      name: 'xterm',
+      cols: 80,
+      rows: 24,
+      cwd: process.cwd(),
+      env: process.env,
+    });
+    let output = '';
+    let childPid: number | undefined;
+    let identity: ReturnType<typeof captureProcessIdentity>;
+    const dataListener = pty.onData((data) => {
+      output += data;
+    });
+    const exited = new Promise<void>((resolve) => pty.onExit(() => resolve()));
+    const readStat = (pid: number) => parseProcessStat(readFileSync(`/proc/${pid}/stat`, 'utf8'));
+    try {
+      await vi.waitFor(
+        () => {
+          childPid = Number(output.match(/CHILD_PID=(\d+)/)?.[1]);
+          expect(childPid).toBeGreaterThan(1);
+        },
+        { timeout: 3000 },
+      );
+      identity = captureProcessIdentity(pty.pid);
+      expect(identity).toBeDefined();
+      expect(readStat(childPid!).group).toBe(pty.pid);
+      signalJobGroup(identity!, 'SIGSTOP');
+      await vi.waitFor(() => {
+        expect(readStat(pty.pid).state).toBe('T');
+        expect(readStat(childPid!).state).toBe('T');
+      });
+      signalJobGroup(identity!, 'SIGCONT');
+      await vi.waitFor(() => {
+        expect(readStat(pty.pid).state).not.toBe('T');
+        expect(readStat(childPid!).state).not.toBe('T');
+      });
+    } finally {
+      dataListener.dispose();
+      try {
+        if (identity) signalJobGroup(identity, 'SIGKILL');
+        else {
+          if (childPid && Number.isSafeInteger(childPid)) {
+            try {
+              if (readStat(childPid).parent === pty.pid) process.kill(childPid, 'SIGKILL');
+            } catch {
+              /* exited */
+            }
+          }
+          pty.kill('SIGKILL');
+        }
+      } catch {
+        /* process may have already exited */
+      }
+      let timer: ReturnType<typeof setTimeout> | undefined;
+      try {
+        await Promise.race([
+          exited,
+          new Promise<never>((_, reject) => {
+            timer = setTimeout(() => reject(new Error('PTY did not exit after cleanup')), 2000);
+          }),
+        ]);
+      } finally {
+        if (timer) clearTimeout(timer);
+      }
+    }
+  },
+  10000,
+);

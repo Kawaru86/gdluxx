@@ -9,7 +9,7 @@
   -->
 
 <script lang="ts">
-  import { tick, untrack } from 'svelte';
+  import { tick, untrack, onMount } from 'svelte';
   import { AnsiUp } from 'ansi_up';
   import DOMPurify from 'dompurify';
   import type { ClientJob } from '$lib/stores/jobs.svelte';
@@ -20,6 +20,7 @@
   import { copyToClipboard } from '$lib/utils/clipboard';
   import { clientLogger } from '$lib/client/logger';
   import { toastStore } from '$lib/stores/toast';
+  import { readProcessControls, type ProcessControlState } from '$lib/client/processControl';
 
   interface Props {
     job: ClientJob;
@@ -31,6 +32,61 @@
   let followNewLogs = $state(true);
   let showDeleteConfirm = $state(false);
   let retrying = $state(false);
+  let processState = $state<ProcessControlState | null>(null);
+  let processBusy = $state(false);
+  let processReading = false;
+  let processDisposed = false;
+  let processRevision = 0;
+  const isPaused = $derived(
+    job.status === 'running' && Boolean(processState?.pausedIds.includes(job.id)),
+  );
+
+  async function refreshProcessState(): Promise<void> {
+    if (processDisposed || processBusy || processReading || job.status !== 'running') return;
+    processReading = true;
+    const revision = processRevision;
+    try {
+      const state = await readProcessControls();
+      if (!processDisposed && revision === processRevision) processState = state;
+    } catch {
+      if (!processDisposed && revision === processRevision) processState = null;
+    } finally {
+      processReading = false;
+    }
+  }
+
+  async function toggleJobProcess(): Promise<void> {
+    if (processBusy || !processState?.supported || !processState.controllableIds.includes(job.id))
+      return;
+    if (isPaused && processState.allHeld) return;
+    processBusy = true;
+    processRevision++;
+    try {
+      const state = await readProcessControls({ jobId: job.id, paused: !isPaused });
+      if (!processDisposed) processState = state;
+    } catch (error) {
+      if (!processDisposed) {
+        processState = null;
+        toastStore.error(
+          'Download control failed',
+          error instanceof Error ? error.message : 'Unknown error',
+        );
+      }
+    } finally {
+      processBusy = false;
+      void refreshProcessState();
+    }
+  }
+
+  onMount(() => {
+    processDisposed = false;
+    void refreshProcessState();
+    const timer = setInterval(() => void refreshProcessState(), 5000);
+    return () => {
+      processDisposed = true;
+      clearInterval(timer);
+    };
+  });
 
   const RETRY_TITLE =
     'Runs the same command again as a new job. Site rule changes made since it failed are not applied.';
@@ -218,9 +274,11 @@
     <!-- Status row -->
     <div class="flex items-center justify-between px-4 py-3 pr-14 sm:px-6 sm:py-4 sm:pr-16">
       <div class="flex min-w-0 flex-1 items-center gap-2 sm:gap-3">
-        <div class={`h-4 w-4 flex-shrink-0 rounded-full ${getStatusColor(job.status)}`}></div>
+        <div
+          class={`h-4 w-4 flex-shrink-0 rounded-full ${isPaused ? 'bg-warning' : getStatusColor(job.status)}`}
+        ></div>
         <h2 class="text-lg font-semibold text-foreground sm:text-xl">
-          {getStatusText(job.status)}
+          {isPaused ? 'Paused' : getStatusText(job.status)}
         </h2>
 
         <!-- stats section -->
@@ -249,6 +307,23 @@
       </div>
     </div>
 
+    {#if job.status === 'running' && processState?.supported}
+      <div class="flex flex-wrap items-center gap-2 px-4 pb-2 sm:px-6">
+        <Button
+          variant="outline-primary"
+          size="sm"
+          onclick={toggleJobProcess}
+          disabled={processBusy ||
+            !processState.controllableIds.includes(job.id) ||
+            (isPaused && processState.allHeld)}
+        >
+          {isPaused ? 'Resume Job' : 'Pause Job'}
+        </Button>
+        {#if isPaused && processState.allHeld}
+          <span class="text-xs text-warning">Use Resume All on the Jobs page.</span>
+        {/if}
+      </div>
+    {/if}
     <!-- Job URL section -->
     <div
       class="flex items-center gap-2 bg-surface-elevated px-4 py-2 border-b-strong border-t-strong sm:px-6"
@@ -376,7 +451,7 @@
               Follow logs
             </label>
             <span>
-              Status: {job.status}
+              Status: {isPaused ? 'paused' : job.status}
               {#if job.exitCode !== undefined}
                 (Exit code: {job.exitCode})
               {/if}
@@ -436,7 +511,7 @@
             Follow logs
           </label>
           <div class="text-muted-foreground">
-            Status: {job.status}
+            Status: {isPaused ? 'paused' : job.status}
             {#if job.exitCode !== undefined}
               (Exit code: {job.exitCode})
             {/if}

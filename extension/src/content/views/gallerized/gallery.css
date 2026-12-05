@@ -434,3 +434,24 @@
   padding: 0;
 }
 #gz-controls:empty { pointer-events: none; }
+
+/* Custom floating opacity */
+#gz-controls {
+  opacity: 0.1;
+  transition: opacity 200ms ease;
+}
+
+#gz-controls:hover,
+#gz-controls:focus-within,
+#gz-controls.gz-opacity-held {
+  opacity: 1;
+}
+
+/* Touch devices cannot reliably reveal controls by hovering. */
+@media (hover: none) {
+  #gz-controls { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  #gz-controls { transition: none; }
+}

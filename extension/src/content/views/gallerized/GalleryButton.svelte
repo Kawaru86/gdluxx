@@ -68,6 +68,7 @@
 <div
   id="gz-controls"
   class:gz-compact={controls.values.compact}
+  class:gz-opacity-held={store.open || store.sdOpen || (controls.values.download && !!onSendPage && (buttonStatus === 'sending' || buttonStatus === 'sent' || buttonStatus === 'error'))}
   style="{vEdge}: 18px; {hEdge}: 18px;"
 >
   {#if controls.values.gallery || store.open}

@@ -116,6 +116,53 @@
           onchange={(event) => { void controls.set('highlightJobs', event.currentTarget.checked); }} />
       </label>
       <p class="text-sm">Open gallery controls and keyboard-focused buttons remain fully visible. Devices without hover keep full opacity.</p>
+      <div class="divider my-1">Website-specific appearance</div>
+      <p class="break-all text-sm">Current website: {controls.hostname || 'Unavailable'}</p>
+      <label class="flex items-center justify-between gap-4">
+        <span>Override global opacity settings</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={!!controls.site}
+          disabled={!controls.ready || controls.siteBusy || !controls.hostname}
+          onchange={(event) => { if (event.currentTarget.checked) void controls.enableSite(); else void controls.resetSite(); }} />
+      </label>
+      {#if controls.site}
+        <label class="flex items-center justify-between gap-4">
+          <span>Automatically fade buttons</span>
+          <input type="checkbox" class="toggle toggle-primary" checked={controls.site.autoFade} disabled={controls.siteBusy}
+            onchange={(event) => { void controls.setSite('autoFade', event.currentTarget.checked); }} />
+        </label>
+        <label class="flex flex-col gap-2">
+          <span>Site idle opacity: {controls.site.idleOpacity}% ({100 - controls.site.idleOpacity}% transparent)</span>
+          <input type="range" class="range range-primary" min="10" max="100" step="5" value={controls.site.idleOpacity}
+            disabled={controls.siteBusy || !controls.site.autoFade}
+            onchange={(event) => { void controls.setSite('idleOpacity', event.currentTarget.valueAsNumber); }} />
+        </label>
+        <label class="flex items-center justify-between gap-4">
+          <span>Full opacity on hover</span>
+          <input type="checkbox" class="toggle toggle-primary" checked={controls.site.hoverReveal}
+            disabled={controls.siteBusy || !controls.site.autoFade}
+            onchange={(event) => { void controls.setSite('hoverReveal', event.currentTarget.checked); }} />
+        </label>
+        <label class="flex items-center justify-between gap-4">
+          <span>Highlight active and failed downloads</span>
+          <input type="checkbox" class="toggle toggle-primary" checked={controls.site.highlightJobs}
+            disabled={controls.siteBusy || !controls.site.autoFade}
+            onchange={(event) => { void controls.setSite('highlightJobs', event.currentTarget.checked); }} />
+        </label>
+        <button type="button" class="btn btn-sm" disabled={controls.siteBusy} onclick={() => { void controls.resetSite(); }}>Reset to global defaults</button>
+      {:else}
+        <p class="text-sm">This website inherits global opacity settings.</p>
+      {/if}
+      {#if controls.savedSites.length}
+        <details>
+          <summary class="cursor-pointer">Saved website overrides ({controls.savedSites.length})</summary>
+          {#each controls.savedSites as host (host)}
+            <div class="flex items-center justify-between gap-2 py-1">
+              <span class="break-all text-sm">{host}</span>
+              <button type="button" class="btn btn-sm" disabled={controls.siteBusy} onclick={() => { void controls.resetSite(host); }}>Remove</button>
+            </div>
+          {/each}
+        </details>
+      {/if}
       {#if controls.error}<p class="text-error" role="alert">{controls.error}</p>{/if}
     </div>
   </div>

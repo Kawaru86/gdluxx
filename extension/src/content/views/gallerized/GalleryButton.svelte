@@ -68,9 +68,9 @@
 <div
   id="gz-controls"
   class:gz-compact={controls.values.compact}
-  class:gz-hover-reveal={controls.values.hoverReveal}
-  class:gz-opacity-held={store.open || store.sdOpen || (controls.values.highlightJobs && controls.values.download && !!onSendPage && (buttonStatus === 'sending' || buttonStatus === 'sent' || buttonStatus === 'error'))}
-  style:--gz-idle-opacity={controls.values.autoFade ? controls.values.idleOpacity / 100 : 1}
+  class:gz-hover-reveal={controls.effective.hoverReveal}
+  class:gz-opacity-held={store.open || store.sdOpen || (controls.effective.highlightJobs && controls.values.download && !!onSendPage && (buttonStatus === 'sending' || buttonStatus === 'sent' || buttonStatus === 'error'))}
+  style:--gz-idle-opacity={controls.effective.autoFade ? controls.effective.idleOpacity / 100 : 1}
   style="{vEdge}: 18px; {hEdge}: 18px;"
 >
   {#if controls.values.gallery || store.open}

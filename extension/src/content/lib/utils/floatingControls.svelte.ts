@@ -29,7 +29,26 @@ function normalizeOpacity(value: unknown): number {
     : defaults.idleOpacity;
 }
 
+type OpacityPreferences = Pick<Preferences, 'autoFade' | 'idleOpacity' | 'hoverReveal' | 'highlightJobs'>;
+const sitePrefix = 'gdluxx_custom_site_opacity:';
+function normalizeSite(value: unknown): OpacityPreferences | undefined {
+  if (!value || typeof value !== 'object') return undefined;
+  const raw = value as Partial<OpacityPreferences>;
+  return {
+    autoFade: typeof raw.autoFade === 'boolean' ? raw.autoFade : defaults.autoFade,
+    idleOpacity: normalizeOpacity(raw.idleOpacity),
+    hoverReveal: typeof raw.hoverReveal === 'boolean' ? raw.hoverReveal : defaults.hoverReveal,
+    highlightJobs: typeof raw.highlightJobs === 'boolean' ? raw.highlightJobs : defaults.highlightJobs,
+  };
+}
+
 export function useFloatingControls() {
+  const hostname = window.location.hostname.toLowerCase();
+  let siteOverrides = $state<Record<string, OpacityPreferences>>({});
+  let ready = $state(false);
+  let siteBusy = $state(false);
+  const site = $derived(Object.prototype.hasOwnProperty.call(siteOverrides, hostname) ? siteOverrides[hostname] : undefined);
+  const savedSites = $derived(Object.keys(siteOverrides).sort());
   const values = $state<Preferences>({ ...defaults });
   function apply(field: Preference, value: unknown): void {
     if (field === 'idleOpacity') values.idleOpacity = normalizeOpacity(value);
@@ -40,8 +59,23 @@ export function useFloatingControls() {
   onMount(() => {
     let disposed = false;
     const changed = new Set<Preference>();
+    const changedSites = new Set<string>();
+    function applySite(key: string, value: unknown): void {
+      const host = key.slice(sitePrefix.length);
+      if (!host) return;
+      const next = normalizeSite(value);
+      const entries = Object.entries(siteOverrides).filter(([name]) => name !== host);
+      if (next) entries.push([host, next]);
+      siteOverrides = Object.fromEntries(entries);
+    }
     const listener: Parameters<typeof browser.storage.onChanged.addListener>[0] = (changes, area) => {
       if (area !== 'local') return;
+      for (const [key, change] of Object.entries(changes)) {
+        if (key.startsWith(sitePrefix)) {
+          changedSites.add(key);
+          applySite(key, change?.newValue);
+        }
+      }
       for (const field of fields) {
         if (keys[field] in changes) {
           changed.add(field);
@@ -51,8 +85,12 @@ export function useFloatingControls() {
       }
     };
     browser.storage.onChanged.addListener(listener);
-    void browser.storage.local.get(Object.values(keys)).then((stored) => {
+    void browser.storage.local.get(null).then((stored) => {
       if (disposed) return;
+      for (const [key, value] of Object.entries(stored)) {
+        if (key.startsWith(sitePrefix) && !changedSites.has(key)) applySite(key, value);
+      }
+      ready = true;
       for (const field of fields) {
         if (changed.has(field)) continue;
         const value = stored[keys[field]];
@@ -73,5 +111,33 @@ export function useFloatingControls() {
       error = String(err);
     }
   }
-  return { values, set, get error() { return error; } };
+  const effective = $derived({ ...values, ...site });
+  async function writeSite(next: OpacityPreferences | undefined, host = hostname): Promise<void> {
+    if (!ready || siteBusy || !host) return;
+    siteBusy = true;
+    try {
+      const key = sitePrefix + host;
+      if (next) await browser.storage.local.set({ [key]: next });
+      else await browser.storage.local.remove(key);
+      // The storage listener synchronizes every mounted instance.
+      error = '';
+    } catch (err) {
+      error = String(err);
+    } finally {
+      siteBusy = false;
+    }
+  }
+  function enableSite(): Promise<void> {
+    return writeSite({ autoFade: values.autoFade, idleOpacity: values.idleOpacity,
+      hoverReveal: values.hoverReveal, highlightJobs: values.highlightJobs });
+  }
+  function resetSite(host = hostname): Promise<void> { return writeSite(undefined, host); }
+  function setSite<K extends keyof OpacityPreferences>(field: K, value: OpacityPreferences[K]): Promise<void> {
+    if (!site) return Promise.resolve();
+    return writeSite({ ...site, [field]: field === 'idleOpacity' ? normalizeOpacity(value) : value });
+  }
+  return { values, set, get effective() { return effective; }, hostname,
+    get site() { return site; }, get savedSites() { return savedSites; },
+    get ready() { return ready; }, get siteBusy() { return siteBusy; },
+    enableSite, resetSite, setSite, get error() { return error; } };
 }

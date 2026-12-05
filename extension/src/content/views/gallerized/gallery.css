@@ -437,12 +437,12 @@
 
 /* Custom floating opacity */
 #gz-controls {
-  opacity: 0.1;
+  opacity: var(--gz-idle-opacity, 0.1);
   transition: opacity 200ms ease;
 }
 
-#gz-controls:hover,
-#gz-controls:focus-within,
+#gz-controls.gz-hover-reveal:hover,
+#gz-controls:has(:focus-visible),
 #gz-controls.gz-opacity-held {
   opacity: 1;
 }

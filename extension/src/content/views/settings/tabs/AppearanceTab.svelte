@@ -91,6 +91,31 @@
         <input type="checkbox" class="toggle toggle-primary" checked={controls.values.compact}
           onchange={(event) => { const input = event.currentTarget; void controls.set('compact', input.checked); }} />
       </label>
+      <div class="divider my-1">Overlay opacity</div>
+      <label class="flex items-center justify-between gap-4">
+        <span>Automatically fade floating buttons</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={controls.values.autoFade}
+          onchange={(event) => { void controls.set('autoFade', event.currentTarget.checked); }} />
+      </label>
+      <label class="flex flex-col gap-2">
+        <span>Idle opacity: {controls.values.idleOpacity}% ({100 - controls.values.idleOpacity}% transparent)</span>
+        <input type="range" class="range range-primary" min="10" max="100" step="5"
+          value={controls.values.idleOpacity} disabled={!controls.values.autoFade}
+          onchange={(event) => { void controls.set('idleOpacity', event.currentTarget.valueAsNumber); }} />
+      </label>
+      <label class="flex items-center justify-between gap-4">
+        <span>Full opacity on hover</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={controls.values.hoverReveal}
+          disabled={!controls.values.autoFade}
+          onchange={(event) => { void controls.set('hoverReveal', event.currentTarget.checked); }} />
+      </label>
+      <label class="flex items-center justify-between gap-4">
+        <span>Highlight active and failed downloads</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={controls.values.highlightJobs}
+          disabled={!controls.values.autoFade}
+          onchange={(event) => { void controls.set('highlightJobs', event.currentTarget.checked); }} />
+      </label>
+      <p class="text-sm">Open gallery controls and keyboard-focused buttons remain fully visible. Devices without hover keep full opacity.</p>
       {#if controls.error}<p class="text-error" role="alert">{controls.error}</p>{/if}
     </div>
   </div>

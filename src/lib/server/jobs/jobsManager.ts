@@ -283,7 +283,20 @@ export function readJobById(id: string): JobListItem | undefined {
   }
 }
 
-export function readJobsByIds(ids: string[]): JobListItem[] {
+export function recordCompletedPixivArtworks(jobId: string, ids: string[]): void {
+  if (!ids.length) return;
+  const insert = db.prepare(
+    'INSERT OR IGNORE INTO custom_completed_pixiv_artworks (jobId, artworkId) SELECT id, ? FROM jobs WHERE id = ?',
+  );
+  db.transaction(() => {
+    for (const artworkId of ids) insert.run(artworkId, jobId);
+  })();
+}
+
+export function readJobsByIds(
+  ids: string[],
+  includePixivCompletions = false,
+): JobListItem[] {
   if (ids.length === 0) {
     return [];
   }
@@ -293,7 +306,18 @@ export function readJobsByIds(ids: string[]): JobListItem[] {
         `SELECT ${JOB_LIST_COLUMNS} FROM jobs WHERE id IN (${ids.map(() => '?').join(', ')})`,
       )
       .all(...ids) as JobListRow[];
-    return rows.map(mapListRow);
+    const jobs = rows.map(mapListRow);
+    if (includePixivCompletions) {
+      const completed = db.prepare(
+        `SELECT jobId, artworkId FROM custom_completed_pixiv_artworks WHERE jobId IN (${ids.map(() => '?').join(', ')}) ORDER BY rowid`,
+      ).all(...ids) as Array<{ jobId: string; artworkId: string }>;
+      const byId = new Map(jobs.map((job) => [job.id, job]));
+      for (const { jobId, artworkId } of completed) {
+        const job = byId.get(jobId);
+        if (job) (job.completedPixivArtworkIds ??= []).push(artworkId);
+      }
+    }
+    return jobs;
   } catch (error) {
     serverLogger.error('Error reading jobs by ids from database:', error);
     // Never return [] here, callers read a missing id as a deleted job.

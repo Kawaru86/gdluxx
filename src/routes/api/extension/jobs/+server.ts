@@ -54,7 +54,7 @@ export const GET: RequestHandler = async ({ request, url }) => {
   }
 
   // The extension treats every status but `running` as finished.
-  const jobs = readJobsByIds(parsed.data.ids).map((job) =>
+  const jobs = readJobsByIds(parsed.data.ids, true).map((job) =>
     job.status === 'waiting' ? { ...job, status: 'running' as const } : job,
   );
 

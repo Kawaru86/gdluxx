@@ -123,6 +123,13 @@ CREATE TABLE IF NOT EXISTS job_outputs (
     FOREIGN KEY (jobId) REFERENCES jobs(id) ON DELETE CASCADE
 );
 
+-- Custom per-artwork records, removed together with their parent job.
+CREATE TABLE IF NOT EXISTS custom_completed_pixiv_artworks (
+    jobId TEXT NOT NULL REFERENCES jobs(id) ON DELETE CASCADE,
+    artworkId TEXT NOT NULL,
+    PRIMARY KEY (jobId, artworkId)
+);
+
 /* EXTENSION_PROFILE_BACKUPS */
 CREATE TABLE IF NOT EXISTS extension_profile_backups (
     api_key_id TEXT PRIMARY KEY,

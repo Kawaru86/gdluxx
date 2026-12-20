@@ -29,6 +29,7 @@ export interface JobListItem {
   retriedByJobId?: string;
   retryable: boolean;
   origin?: JobScheduleOrigin;
+  completedPixivArtworkIds?: string[];
 }
 
 export interface JobsSummary {

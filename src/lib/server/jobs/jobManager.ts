@@ -13,6 +13,7 @@ import { v4 as uuidv4 } from 'uuid';
 import { serverLogger as logger } from '$lib/server/logger';
 import {
   createJob as dbCreateJob,
+  recordCompletedPixivArtworks,
   updateJob as dbUpdateJob,
   addJobOutput as dbAddJobOutput,
   deleteJob as dbDeleteJob,
@@ -439,6 +440,15 @@ class JobManager {
     job.suspended = suspended;
     logger.info(`Job ${id} ${suspended ? 'suspended' : 'resumed'}`);
     return true;
+  }
+
+  recordPixivCompletions(id: string, artworkIds: string[]): void {
+    if (!this.jobs.has(id) || !artworkIds.length) return;
+    try {
+      recordCompletedPixivArtworks(id, artworkIds);
+    } catch (error) {
+      logger.warn(`Failed to record artwork completions for job ${id}:`, error);
+    }
   }
 
   async addOutput(id: string, type: JobOutput['type'], data: string): Promise<void> {

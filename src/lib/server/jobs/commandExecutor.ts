@@ -11,6 +11,7 @@
 import { spawn } from '@homebridge/node-pty-prebuilt-multiarch';
 import type { IPty } from '@homebridge/node-pty-prebuilt-multiarch';
 import { jobManager } from './jobManager';
+import { isPixivPage, PixivCompletionTracker } from './pixivCompletion';
 import { jobQueue } from './jobQueue';
 import { buildQueuedExecution, type QueuedExecutionInput } from './queuedExecution';
 import { serverLogger as logger } from '$lib/server/logger';
@@ -127,7 +128,10 @@ async function startGalleryDlCommand(
     await assertConfigFileSafeForExecution();
 
     const argsWithCookies = await withCookieArgs([url], cliArgs);
-    const processArgs = [...argsWithCookies, '--config', PATHS.CONFIG_FILE, url];
+    const artworkTracker = isPixivPage(url) ? new PixivCompletionTracker(jobId) : undefined;
+    const processArgs = [
+      ...argsWithCookies, '--config', PATHS.CONFIG_FILE, ...(artworkTracker?.args ?? []), url,
+    ];
 
     logger.info(
       `Starting gallery-dl process for job ${jobId} with args:`,
@@ -148,6 +152,8 @@ async function startGalleryDlCommand(
     await jobManager.addOutput(jobId, 'info', `Process started with PID: ${ptyProcess.pid}`);
 
     ptyProcess.onData(async (data: string): Promise<void> => {
+      const completed = artworkTracker?.accept(data);
+      if (completed?.length) jobManager.recordPixivCompletions(jobId, completed);
       await jobManager.addOutput(jobId, 'stdout', data);
     });
 

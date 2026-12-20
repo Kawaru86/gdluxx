@@ -36,15 +36,20 @@ export default defineConfig({
           optional_permissions: ['cookies', 'history'],
           optional_host_permissions: ['<all_urls>'],
         }), // Chrome MV3
-    name: 'gdluxx-extension',
+    name: 'gdluxx Custom Extension',
     description: 'companion browser extension for gdluxx, a self-hosted browser GUI for gallery-dl',
     browser_specific_settings: {
       gecko: {
-        id: 'gdluxx@gdluxx.app',
-        data_collection_permissions: {
-          required: ['none'],
-        },
+        id: 'gdluxx-custom@kawaru86.github.io',
+	strict_min_version: '140.0',
+	data_collection_permissions: {
+	 required: [
+	   'browsingActivity',
+	   'websiteContent',
+	   'authenticationInfo',
+	  ],
+	 },
+	},
       },
-    },
   }),
 });

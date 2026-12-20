@@ -442,6 +442,7 @@ export default defineBackground((): void => {
                 undefined,
                 [message.tabUrl],
                 true,
+                sender.tab?.incognito === false,
               );
             } catch (error) {
               console.error('gdluxx: failed to record pending batch', error);
@@ -632,6 +633,7 @@ export default defineBackground((): void => {
                   message.batchId,
                   urls,
                   message.final,
+                  sender.tab?.incognito === false,
                 );
               } catch (error) {
                 console.error('gdluxx: failed to record pending batch', error);
@@ -778,7 +780,7 @@ export default defineBackground((): void => {
     },
   );
 
-  async function sendUrlToGdluxx(url: string, urlType: 'image' | 'link'): Promise<void> {
+  async function sendUrlToGdluxx(url: string, urlType: 'image' | 'link', trackPixiv = false): Promise<void> {
     try {
       const result = await browser.storage.local.get(['gdluxx_server_url', 'gdluxx_api_key']);
 
@@ -808,6 +810,7 @@ export default defineBackground((): void => {
             undefined,
             [cleanedUrl],
             true,
+            trackPixiv,
           );
         } catch (error) {
           console.error('gdluxx: failed to record pending batch', error);
@@ -904,7 +907,7 @@ export default defineBackground((): void => {
           return;
         }
 
-        await sendUrlToGdluxx(urlObject.href, 'link');
+        await sendUrlToGdluxx(urlObject.href, 'link', tab?.incognito === false);
       } catch {
         browser.notifications.create({
           type: 'basic',

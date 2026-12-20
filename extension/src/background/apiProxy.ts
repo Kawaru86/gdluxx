@@ -130,6 +130,7 @@ export interface JobStatusItem {
   downloadCount: number;
   skipCount: number;
   batchCount?: number;
+  completedPixivArtworkIds?: string[];
 }
 
 interface DeleteResponse {

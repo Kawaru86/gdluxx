@@ -16,6 +16,8 @@ import {
   type JobStatusItem,
 } from '#src/background/apiProxy';
 import { expandJobResults } from '#src/shared/jobResults';
+import { pixivPage, validPixivIds } from '#src/shared/pixivCompletion';
+import { storePixivCompletions, type PixivCompletion } from '#src/background/pixivCompletion';
 import { corroborateAndMarkAbsent } from '#src/background/serverCompatSync';
 import { getServerCompat, isBlocked, mayAttempt } from '#src/shared/serverCompat';
 
@@ -37,7 +39,13 @@ interface PendingBatch {
   createdAt: number;
   updatedAt: number;
   sealed?: boolean;
-  jobs: Array<{ jobId: string; url: string }>;
+  lastStatusAt?: number;
+  jobs: Array<{
+    jobId: string;
+    url: string;
+    trackPixiv?: boolean;
+    seenPixivIds?: string[];
+  }>;
   tabUrl?: string;
 }
 
@@ -119,6 +127,7 @@ export async function recordPendingBatch(
   batchId?: string,
   inputUrls?: string[],
   final?: boolean,
+  trackPixiv = false,
 ): Promise<void> {
   if (!mayAttempt(await getServerCompat(), 'jobs.polling')) {
     const jobs = jobsFromResults(results, inputUrls);
@@ -146,7 +155,9 @@ export async function recordPendingBatch(
   }
 
   return enqueueMutation(async () => {
-    const jobs = jobsFromResults(results, inputUrls);
+    const jobs = jobsFromResults(results, inputUrls).map((job) => ({
+      ...job, ...(trackPixiv && pixivPage(job.url) ? { trackPixiv: true } : {}),
+    }));
 
     if (jobs.length === 0) {
       return;
@@ -357,7 +368,11 @@ async function pollPendingJobs(): Promise<void> {
     const notificationsToFire = await enqueueMutation(async () => {
       const now = Date.now();
       const pending = (await readPendingBatches()).filter((batch) => {
-        const age = now - batch.createdAt;
+        // Bulk galleries can legitimately run longer than a day.
+        if (batch.jobs.some((job) => job.trackPixiv && statusMap.has(job.jobId))) {
+          batch.lastStatusAt = now;
+        }
+        const age = now - (batch.lastStatusAt ?? batch.createdAt);
         if (age > BATCH_TTL_MS) {
           console.warn(`gdluxx: dropping stale pending batch ${batch.batchId} (age ${age}ms)`);
           return false;
@@ -368,8 +383,23 @@ async function pollPendingJobs(): Promise<void> {
       const remainingPending: PendingBatch[] = [];
       const newlyCompleted: CompletedJobResult[] = [];
       const toNotify: Array<{ id: string; title: string; message: string }> = [];
+      const completedPixiv: PixivCompletion[] = [];
 
       for (const batch of pending) {
+        // Process successful artwork events even while the parent job is
+        // running or eventually fails/cancels. Never invent child URLs from
+        // the parent job's overall success status.
+        for (const job of batch.jobs) {
+          if (!job.trackPixiv || !pixivPage(job.url)) continue;
+          const observed = statusMap.get(job.jobId);
+          const seen = new Set(validPixivIds(job.seenPixivIds));
+          for (const id of validPixivIds(observed?.completedPixivArtworkIds)) {
+            if (seen.has(id)) continue;
+            seen.add(id);
+            completedPixiv.push({ id, source: job.url });
+          }
+          job.seenPixivIds = [...seen];
+        }
         const jobInfos = batch.jobs.map((job) => ({
           job,
           resolution: resolveJobStatus(job.jobId, statusMap, fetchedIds),
@@ -422,6 +452,10 @@ async function pollPendingJobs(): Promise<void> {
 
         toNotify.push({ id: NOTIFICATION_PREFIX + batch.batchId, title, message });
       }
+
+      // Commit completion history before dropping the pending job. If local
+      // storage fails, the outer poll retries rather than silently losing it.
+      await storePixivCompletions(completedPixiv);
 
       if (newlyCompleted.length > 0) {
         const existingResults = await readCompletedResults();

@@ -13,6 +13,7 @@
   import { createGallerizedStore } from '#stores/gallerizedStore.svelte';
   import { createExtractionProfileStore } from '#stores/extractionProfileStore.svelte';
   import { createSentHistoryStore } from '#stores/sentHistoryStore.svelte';
+  import { pixivArtworkId } from '#src/shared/pixivCompletion';
   import { readGalleryThumbSize } from '#utils/persistence';
   import { configure, count, isActive, onChange, reset, snapshot } from '#utils/scrollAccumulator';
   import GalleryButton from './GalleryButton.svelte';
@@ -31,7 +32,10 @@
   const extractionProfiles = createExtractionProfileStore();
   const sentHistory = createSentHistoryStore();
   let pageUrl = $state(window.location.href);
-  const pageStatus = $derived(sentHistory.enabled ? sentHistory.statuses.get(pageUrl) : undefined);
+  const pageStatus = $derived(sentHistory.enabled
+    ? sentHistory.statuses.get(pageUrl) ??
+      (sentHistory.completedPixiv.has(pixivArtworkId(pageUrl) ?? '') ? 'success' as const : undefined)
+    : undefined);
   const store = createGallerizedStore(
     () => extractionProfiles.extraction,
     () => extractionProfiles.rules,

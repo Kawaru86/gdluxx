@@ -139,7 +139,13 @@
           disabled={!controls.values.dragDrop}
           onchange={(event) => { void controls.set('markVisited', event.currentTarget.checked); }} />
       </label>
-      <p class="text-sm">Records accepted dropped links in browser history without opening them. Requires optional history access; link colors depend on the browser and website.</p>
+      <p class="text-sm">Records accepted dropped links in browser history without opening them.</p>
+      <label class="flex items-center justify-between gap-4">
+        <span>Mark completed Pixiv artworks as visited</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={controls.values.markCompletedPixivVisited}
+          onchange={(event) => { void controls.set('markCompletedPixivVisited', event.currentTarget.checked); }} />
+      </label>
+      <p class="text-sm">Adds fully downloaded artwork pages from gallery jobs you submit to your browser history. Requires the custom server and optional history access. Link colors depend on the browser and website.</p>
       <div class="flex items-center justify-between gap-2">
         <span class="text-sm">{historyGranted ? 'History access granted' : 'History access not granted'}</span>
         <button type="button" class="btn btn-sm" disabled={permissionBusy} onclick={() => { void changeHistoryPermission(); }}>

@@ -231,3 +231,65 @@ describe('recordPendingBatch when jobs.polling is already known-absent', () => {
     expect(stored[RESULTS_KEY] ?? []).toEqual([]);
   });
 });
+
+describe('completed Pixiv artworks', () => {
+  test('records child works during an active job and does not replay them on failure', async () => {
+    const mock = getMockBrowser();
+    const addUrl = vi.fn().mockResolvedValue(undefined);
+    const contains = vi.fn().mockResolvedValue(true);
+    Object.assign(mock, { history: { addUrl }, permissions: { contains } });
+    const clock = vi.spyOn(Date, 'now');
+    const start = Date.now();
+    clock.mockReturnValue(start);
+    try {
+      await mock.storage.local.set({
+        [SERVER_URL_KEY]: 'https://gdluxx.example',
+        [API_KEY_KEY]: 'test-api-key',
+        gdluxx_custom_mark_completed_pixiv_visited: true,
+      });
+      const { recordPendingBatch, handleJobsAlarm } = await loadJobTracker();
+      const url = 'https://www.pixiv.net/en/users/123';
+      await recordPendingBatch([{ jobId: 'job-pixiv', url, success: true }], url,
+        undefined, [url], true, true);
+      proxyJobsGetMock.mockResolvedValue({
+        success: true, data: { jobs: [{ id: 'job-pixiv', url, status: 'running',
+          completedPixivArtworkIds: ['153494124', '153494124', 'https://evil.test/'] }] },
+      });
+      await handleJobsAlarm();
+      expect(addUrl).toHaveBeenCalledExactlyOnceWith({ url: 'https://www.pixiv.net/en/artworks/153494124' });
+      expect((await mock.storage.local.get('gdluxx_custom_completed_pixiv')).gdluxx_custom_completed_pixiv)
+        .toEqual(['153494124']);
+      clock.mockReturnValue(start + 6000);
+      proxyJobsGetMock.mockResolvedValue({
+        success: true, data: { jobs: [{ id: 'job-pixiv', url, status: 'error',
+          completedPixivArtworkIds: ['153494124', '153494125'] }] },
+      });
+      await handleJobsAlarm();
+      expect(addUrl).toHaveBeenCalledTimes(2);
+      expect(addUrl).toHaveBeenLastCalledWith({ url: 'https://www.pixiv.net/en/artworks/153494125' });
+      expect((await mock.storage.local.get(PENDING_KEY))[PENDING_KEY]).toEqual([]);
+    } finally { clock.mockRestore(); }
+  });
+
+  test('does not add child history for untracked/private submissions or older servers', async () => {
+    const mock = getMockBrowser();
+    const addUrl = vi.fn();
+    Object.assign(mock, { history: { addUrl }, permissions: { contains: vi.fn().mockResolvedValue(true) } });
+    await mock.storage.local.set({
+      [SERVER_URL_KEY]: 'https://gdluxx.example', [API_KEY_KEY]: 'test-api-key',
+      gdluxx_custom_mark_completed_pixiv_visited: true,
+    });
+    const { recordPendingBatch, handleJobsAlarm } = await loadJobTracker();
+    const url = 'https://www.pixiv.net/users/123';
+    await recordPendingBatch([{ jobId: 'private', url, success: true }], url, undefined, [url], true);
+    await recordPendingBatch([{ jobId: 'old-server', url, success: true }], url, undefined, [url], true, true);
+    proxyJobsGetMock.mockResolvedValue({ success: true, data: { jobs: [
+      { id: 'private', url, status: 'success', completedPixivArtworkIds: ['123'] },
+      { id: 'old-server', url, status: 'success' },
+    ] } });
+    await handleJobsAlarm();
+    expect(addUrl).not.toHaveBeenCalled();
+    expect((await mock.storage.local.get('gdluxx_custom_completed_pixiv')).gdluxx_custom_completed_pixiv)
+      .toBeUndefined();
+  });
+});

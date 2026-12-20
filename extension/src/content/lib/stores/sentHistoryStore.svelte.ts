@@ -20,9 +20,12 @@ import {
 } from '#utils/storageSentHistory';
 import { loadSettings } from '#utils/persistence';
 import { SHOW_SENT_MARKS_KEY } from '#utils/settings';
+import { PIXIV_COMPLETED_KEY, validPixivIds } from '#src/shared/pixivCompletion';
+import { getValue, removeValue } from '#utils/storage';
 
 export function createSentHistoryStore() {
   const statuses = new SvelteMap<string, SentStatus>();
+  const completedPixiv = new SvelteMap<string, boolean>();
   let enabled = $state(true);
   let currentHost = '';
   let disposed = false;
@@ -30,6 +33,11 @@ export function createSentHistoryStore() {
 
   async function loadIntoMap(host: string): Promise<void> {
     const record = await loadSentUrlsForHost(host);
+    const ids = ['www.pixiv.net', 'pixiv.net'].includes(host)
+      ? validPixivIds(await getValue<unknown>(PIXIV_COMPLETED_KEY, [])) : [];
+    if (currentHost !== host || disposed) return;
+    completedPixiv.clear();
+    for (const id of ids) completedPixiv.set(id, true);
     statuses.clear();
     for (const [url, entry] of Object.entries(record)) {
       statuses.set(url, entry.status);
@@ -46,7 +54,7 @@ export function createSentHistoryStore() {
     if (listener || disposed) return;
     listener = (changes, areaName) => {
       if (areaName !== 'local') return;
-      if (SENT_URLS_KEY in changes) {
+      if (SENT_URLS_KEY in changes || PIXIV_COMPLETED_KEY in changes) {
         void loadIntoMap(currentHost);
       }
       if (JOB_RESULTS_KEY in changes) {
@@ -81,6 +89,10 @@ export function createSentHistoryStore() {
   async function clear(scope: 'host' | 'all'): Promise<void> {
     if (scope === 'host' && !currentHost) return;
     await clearSentHistory(scope === 'host' ? currentHost : undefined);
+    if (scope === 'all' || ['www.pixiv.net', 'pixiv.net'].includes(currentHost)) {
+      await removeValue(PIXIV_COMPLETED_KEY);
+      completedPixiv.clear();
+    }
     if (scope === 'all') {
       statuses.clear();
     } else {
@@ -100,6 +112,7 @@ export function createSentHistoryStore() {
     get statuses() {
       return statuses;
     },
+    get completedPixiv() { return completedPixiv; },
     get enabled() {
       return enabled;
     },

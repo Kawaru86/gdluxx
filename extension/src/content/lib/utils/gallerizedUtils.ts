@@ -55,8 +55,10 @@ function discoverTargetedImages(config: TargetedExtractionConfig): string[] {
     if (containerEl) {
       root = containerEl;
     } else {
-      root = document.createElement('div');
-      root.innerHTML = containerHtml;
+      root = new DOMParser().parseFromString(
+	`<body>${containerHtml}</body>`,
+	'text/html',
+      ).body;
     }
     try {
       for (const el of root.querySelectorAll(images.selector)) {

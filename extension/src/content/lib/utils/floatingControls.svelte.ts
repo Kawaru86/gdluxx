@@ -3,6 +3,8 @@ import browser from 'webextension-polyfill';
 
 const keys = {
   download: 'gdluxx_custom_show_download',
+  dragDrop: 'gdluxx_custom_drag_drop',
+  markVisited: 'gdluxx_custom_mark_visited',
   gallery: 'gdluxx_custom_show_gallery',
   compact: 'gdluxx_custom_compact_controls',
   autoFade: 'gdluxx_custom_auto_fade',
@@ -13,6 +15,8 @@ const keys = {
 type Preference = keyof typeof keys;
 const defaults = {
   download: true,
+  dragDrop: true,
+  markVisited: true,
   gallery: true,
   compact: false,
   autoFade: true,

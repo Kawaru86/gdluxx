@@ -37,6 +37,8 @@ import {
 import { captureCookiesForDomain } from '#src/background/cookieCapture';
 import { recordSentUrls } from '#utils/storageSentHistory';
 import { expandJobResults } from '#src/shared/jobResults';
+import { normalizeDroppedUrl } from '#src/shared/droppedUrl';
+import browserApi from 'webextension-polyfill';
 import {
   recordPendingBatch,
   handleJobsAlarm,
@@ -85,6 +87,8 @@ interface SendUrlMessage {
   apiKey: string;
   tabUrl: string;
   tabTitle?: string;
+  droppedLink?: boolean;
+  markVisited?: boolean;
   fallbackUrls?: string[];
   fallbackSuppressedCount?: number;
   customDirectory?: string;
@@ -241,6 +245,7 @@ type ProxyMessage =
 
 type MessageType =
   | { action: 'customRefreshPendingJobs' }
+  | { action: 'customHistoryPermissionStatus' | 'customGrantHistoryPermission' | 'customRevokeHistoryPermission' }
   | SendUrlMessage
   | ShowNotificationMessage
   | SyncOverlayRegistrationMessage
@@ -409,6 +414,10 @@ export default defineBackground((): void => {
     ): true | undefined => {
       if (isSendUrlMessage(message)) {
         (async (): Promise<void> => {
+          if (message.droppedLink && !normalizeDroppedUrl(message.tabUrl)) {
+            sendResponse({ success: false, message: 'Only HTTP(S) links can be dropped.' });
+            return;
+          }
           const result = await proxyCommand(
             message.apiUrl,
             message.apiKey,
@@ -418,6 +427,14 @@ export default defineBackground((): void => {
             message.fallbackUrls,
           );
           if (result.success) {
+            // The API envelope can succeed even when an individual URL is rejected.
+            if (message.droppedLink) {
+              const accepted = expandJobResults([message.tabUrl], result.data?.results ?? [])[0];
+              if (!accepted?.success) {
+                sendResponse({ success: false, message: accepted?.error ?? 'Dropped link was not accepted.' });
+                return;
+              }
+            }
             try {
               await recordPendingBatch(
                 result.data?.results ?? [],
@@ -438,6 +455,19 @@ export default defineBackground((): void => {
               console.error('gdluxx: failed to record current page history', error);
             }
             let successMessage = result.message ?? 'URL sent successfully!';
+            if (message.droppedLink && message.markVisited && !sender.tab?.incognito) {
+              try {
+                if (await browser.permissions.contains({ permissions: ['history'] })) {
+                  await browser.history.addUrl({ url: message.tabUrl });
+                  successMessage += ' • Added to browser history';
+                } else {
+                  successMessage += ' • Grant history access in Appearance to mark visited';
+                }
+              } catch (error) {
+                console.warn('gdluxx: could not mark dropped link visited', error);
+                successMessage += ' • Browser history update failed';
+              }
+            }
             if (message.siteDirectory || message.customDirectory) {
               const target = [message.siteDirectory, message.customDirectory]
                 .filter(Boolean)
@@ -542,6 +572,23 @@ export default defineBackground((): void => {
       }
 
       switch (message.action) {
+        case 'customHistoryPermissionStatus':
+        case 'customGrantHistoryPermission':
+        case 'customRevokeHistoryPermission':
+          (async () => {
+            try {
+              if (message.action === 'customGrantHistoryPermission') {
+                await browser.tabs.create({ url: browserApi.runtime.getURL('/grant-permission.html?kind=history') });
+              } else if (message.action === 'customRevokeHistoryPermission') {
+                await browser.permissions.remove({ permissions: ['history'] });
+              }
+              const granted = await browser.permissions.contains({ permissions: ['history'] });
+              sendResponse({ success: true, message: granted ? 'History access granted' : 'History access not granted', data: { granted } });
+            } catch (error) {
+              sendResponse({ success: false, message: String(error) });
+            }
+          })();
+          return true;
         case 'customRefreshPendingJobs':
           (async () => {
             try {

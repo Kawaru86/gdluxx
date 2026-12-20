@@ -21,11 +21,12 @@
 
   interface Props {
     onSendPage?: () => Promise<boolean>;
+    onSendDroppedLink?: (url: string, markVisited: boolean) => Promise<boolean>;
     onRegisterToggle?: (toggle: () => void) => void;
     onRegisterReinit?: (reinit: (url: string) => void) => void;
   }
 
-  const { onRegisterToggle, onRegisterReinit, onSendPage }: Props = $props();
+  const { onRegisterToggle, onRegisterReinit, onSendPage, onSendDroppedLink }: Props = $props();
 
   const extractionProfiles = createExtractionProfileStore();
   const sentHistory = createSentHistoryStore();
@@ -164,6 +165,7 @@
 {#key pageUrl}
   <GalleryButton
     {onSendPage}
+    {onSendDroppedLink}
     {pageStatus}
     {store}
     {displayConfig}

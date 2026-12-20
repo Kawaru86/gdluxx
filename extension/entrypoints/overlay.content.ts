@@ -15,7 +15,7 @@ import { ensureShadowHost, injectCssIntoShadow, removeShadowHost } from '#src/co
 import { matchesHotkey, shouldIgnoreForTyping } from '#utils/hotkeys';
 import { getSettings, warmSettings, attachSettingsListener } from '#src/shared/settings';
 import { requestCompatRefresh } from '#utils/messaging';
-import { buildCurrentTabSendPayload } from '#utils/sendCurrentTab';
+import { buildCurrentTabSendPayload, buildDroppedSendPayload } from '#utils/sendCurrentTab';
 import { MAX_FALLBACK_URLS } from '#src/shared/extractionFallback';
 import tailwindCss from '#src/app.css?inline';
 import galleryCss from '#views/gallerized/gallery.css?inline';
@@ -67,6 +67,7 @@ export default defineContentScript({
         target: container,
         props: {
           onSendPage: () => sendCurrentTabToGdluxx(),
+          onSendDroppedLink: (url: string, markVisited: boolean) => sendCurrentTabToGdluxx(url, markVisited),
           onRegisterToggle: (toggle: () => void) => {
             galleryToggle = toggle;
           },
@@ -104,7 +105,7 @@ export default defineContentScript({
       else void openOverlay();
     };
 
-    const sendCurrentTabToGdluxx = async (): Promise<boolean> => {
+    const sendCurrentTabToGdluxx = async (droppedUrl?: string, markVisited = false): Promise<boolean> => {
       const settings = getSettings();
       if (!settings) return false;
 
@@ -118,13 +119,15 @@ export default defineContentScript({
         return false;
       }
 
-      const tabUrl = window.location.href;
-      const tabTitle = document.title;
+      const tabUrl = droppedUrl ?? window.location.href;
+      const tabTitle = droppedUrl ? undefined : document.title;
 
-      const payload = await buildCurrentTabSendPayload(
-        tabUrl,
-        Math.min(settings.maxBatchUrls || 200, MAX_FALLBACK_URLS),
-      );
+      const payload = droppedUrl
+        ? await buildDroppedSendPayload(tabUrl)
+        : await buildCurrentTabSendPayload(
+            tabUrl,
+            Math.min(settings.maxBatchUrls || 200, MAX_FALLBACK_URLS),
+          );
 
       try {
         const response = (await browser.runtime.sendMessage({
@@ -133,6 +136,7 @@ export default defineContentScript({
           apiKey: settings.apiKey,
           tabUrl: tabUrl,
           tabTitle: tabTitle,
+          ...(droppedUrl ? { droppedLink: true, markVisited } : {}),
           ...(payload.fallbackUrls.length ? { fallbackUrls: payload.fallbackUrls } : {}),
           ...(payload.fallbackSuppressedCount
             ? { fallbackSuppressedCount: payload.fallbackSuppressedCount }
@@ -140,6 +144,15 @@ export default defineContentScript({
           ...(payload.customDirectory ? { customDirectory: payload.customDirectory } : {}),
           ...(payload.siteDirectory ? { siteDirectory: payload.siteDirectory } : {}),
         })) as { success: boolean; message: string };
+
+        if (droppedUrl) {
+          void browser.runtime.sendMessage({
+            action: 'showNotification',
+            title: 'gdluxx Extension',
+            message: response?.message || (response?.success ? 'Link queued' : 'Link submission failed'),
+          }).catch(() => {});
+          return Boolean(response?.success);
+        }
 
         if (response && response.success) {
           await browser.runtime.sendMessage({

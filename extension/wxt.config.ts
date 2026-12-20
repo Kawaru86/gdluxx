@@ -31,9 +31,9 @@ export default defineConfig({
   manifest: ({ browser }) => ({
     permissions: ['activeTab', 'storage', 'contextMenus', 'notifications', 'scripting', 'alarms'],
     ...(browser === 'firefox'
-      ? { optional_permissions: ['<all_urls>', 'cookies'] } // Firefox MV2
+      ? { optional_permissions: ['<all_urls>', 'cookies', 'history'] } // Firefox MV2
       : {
-          optional_permissions: ['cookies'],
+          optional_permissions: ['cookies', 'history'],
           optional_host_permissions: ['<all_urls>'],
         }), // Chrome MV3
     name: 'gdluxx-extension',

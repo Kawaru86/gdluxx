@@ -14,8 +14,9 @@
   import type { SentStatus } from '#utils/storageSentHistory';
   import { useFloatingControls } from '#utils/floatingControls.svelte';
   import browser from 'webextension-polyfill';
+  import { chooseDroppedUrl, normalizeDroppedUrl } from '#src/shared/droppedUrl';
 
-  const { store, displayConfig, onSendPage, pageStatus }: { store: GallerizedStore; displayConfig: GalleryDisplayConfig; onSendPage?: () => Promise<boolean>; pageStatus?: SentStatus } =
+  const { store, displayConfig, onSendPage, onSendDroppedLink, pageStatus }: { store: GallerizedStore; displayConfig: GalleryDisplayConfig; onSendPage?: () => Promise<boolean>; onSendDroppedLink?: (url: string, markVisited: boolean) => Promise<boolean>; pageStatus?: SentStatus } =
     $props();
 
   const controls = useFloatingControls();
@@ -36,6 +37,115 @@
     buttonStatus === 'error' ? 'Previous submission or job failed. Click to retry.' :
     'Send current page to gdluxx',
   );
+  let draggedAnchor: string | undefined;
+  let dragActive = $state(false);
+  let dropHover = $state(false);
+  let dropFeedback = $state<'idle' | 'sending' | 'queued' | 'error'>('idle');
+  let dropSequence = 0;
+  let feedbackTimer: ReturnType<typeof setTimeout> | undefined;
+
+  const dropEnabled = $derived(controls.ready && controls.values.dragDrop && controls.values.download && !!onSendDroppedLink);
+  const displayedTitle = $derived(
+    dropHover ? 'Drop to download this link' :
+    dropFeedback === 'sending' ? 'Submitting dropped link…' :
+    dropFeedback === 'queued' ? 'Dropped link queued. Click to download current page.' :
+    dropFeedback === 'error' ? 'Dropped link failed or was invalid. Click to download current page.' :
+    dropEnabled ? downloadTitle + ' • Drop an artwork link here to download it' : downloadTitle
+  );
+
+  function clearDrag(): void {
+    draggedAnchor = undefined;
+    dragActive = false;
+    dropHover = false;
+  }
+
+  function startDrag(event: DragEvent): void {
+    clearDrag();
+    if (!event.isTrusted || !event.dataTransfer) return;
+    // Dragging an image inside an anchor often exposes its raw image URL.
+    // Keep the actual artwork link in memory, without changing page drag data.
+    for (const node of event.composedPath()) {
+      if (!(node instanceof Element)) continue;
+      const anchor = node.closest('a[href]');
+      if (anchor instanceof HTMLAnchorElement) {
+        draggedAnchor = normalizeDroppedUrl(anchor.href);
+        break;
+      }
+    }
+    dragActive = !!draggedAnchor || event.composedPath().some((node) => node instanceof HTMLImageElement)
+      || event.dataTransfer.types.includes('text/uri-list');
+  }
+
+  $effect(() => {
+    if (!dropEnabled) {
+      clearDrag();
+      return;
+    }
+    document.addEventListener('dragstart', startDrag, true);
+    document.addEventListener('dragend', clearDrag, true);
+    // A drop elsewhere ends the highlight; the button must read the anchor first.
+    const endDrop = (event: DragEvent) => {
+      if (!event.composedPath().some((node) => node instanceof Element && node.id === 'gz-send-page')) clearDrag();
+    };
+    document.addEventListener('drop', endDrop, true);
+    window.addEventListener('blur', clearDrag);
+    return () => {
+      document.removeEventListener('dragstart', startDrag, true);
+      document.removeEventListener('dragend', clearDrag, true);
+      document.removeEventListener('drop', endDrop, true);
+      window.removeEventListener('blur', clearDrag);
+      clearDrag();
+    };
+  });
+
+  $effect(() => () => {
+    dropSequence++;
+    if (feedbackTimer !== undefined) clearTimeout(feedbackTimer);
+  });
+
+  function handleDragOver(event: DragEvent): void {
+    if (!dropEnabled || !event.isTrusted || !event.dataTransfer) return;
+    if (!draggedAnchor && !event.dataTransfer.types.some((type) => type === 'text/uri-list' || type === 'text/plain')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = 'copy';
+    dropHover = true;
+  }
+
+  function handleDragLeave(event: DragEvent): void {
+    if (event.relatedTarget instanceof Node && event.currentTarget instanceof Node
+        && event.currentTarget.contains(event.relatedTarget)) return;
+    dropHover = false;
+  }
+
+  async function handleDrop(event: DragEvent): Promise<void> {
+    if (!dropEnabled || !onSendDroppedLink || !event.isTrusted || !event.dataTransfer) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const url = chooseDroppedUrl(
+      draggedAnchor,
+      event.dataTransfer.getData('text/uri-list'),
+      event.dataTransfer.getData('text/plain'),
+    );
+    clearDrag();
+    const sequence = ++dropSequence;
+    if (feedbackTimer !== undefined) clearTimeout(feedbackTimer);
+    dropFeedback = url ? 'sending' : 'error';
+    try {
+      if (url) {
+        const accepted = await onSendDroppedLink(url, controls.values.markVisited);
+        if (sequence === dropSequence) dropFeedback = accepted ? 'queued' : 'error';
+      }
+    } catch (error) {
+      console.error('gdluxx dropped link failed', error);
+      if (sequence === dropSequence) dropFeedback = 'error';
+    } finally {
+      if (sequence === dropSequence) {
+        feedbackTimer = setTimeout(() => { dropFeedback = 'idle'; }, 2500);
+      }
+    }
+  }
+
   // Fast foreground refresh; the background alarm remains the fallback.
   $effect(() => {
     if (buttonStatus !== 'sent' || !controls.values.download) return;
@@ -70,6 +180,7 @@
   class:gz-compact={controls.values.compact}
   class:gz-hover-reveal={controls.effective.hoverReveal}
   class:gz-opacity-held={store.open || store.sdOpen || (controls.effective.highlightJobs && controls.values.download && !!onSendPage && (buttonStatus === 'sending' || buttonStatus === 'sent' || buttonStatus === 'error'))}
+  class:gz-drag-visible={dropEnabled && (dragActive || dropHover || dropFeedback !== 'idle')}
   style:--gz-idle-opacity={controls.effective.autoFade ? controls.effective.idleOpacity / 100 : 1}
   style="{vEdge}: 18px; {hEdge}: 18px;"
 >
@@ -115,12 +226,26 @@
       class:downloaded={buttonStatus === 'success'}
       class:skipped={buttonStatus === 'no_action'}
       class:failed={buttonStatus === 'error'}
-      title={downloadTitle}
-      aria-label="Send current page to gdluxx"
+      class:gz-drop-target={dropEnabled && dragActive}
+      class:gz-drop-hover={dropEnabled && dropHover}
+      class:gz-drop-queued={dropFeedback === 'queued'}
+      class:gz-drop-error={dropFeedback === 'error'}
+      title={displayedTitle}
+      aria-label={displayedTitle}
       disabled={sendState !== 'idle'}
+      ondragenter={handleDragOver}
+      ondragover={handleDragOver}
+      ondragleave={handleDragLeave}
+      ondrop={(e) => { void handleDrop(e); }}
       onclick={(e) => { e.stopPropagation(); void sendPage(); }}
     >
-      {#if controls.values.compact}
+      {#if dropFeedback !== 'idle'}
+        {#if controls.values.compact}
+          {dropFeedback === 'sending' ? '⌛' : dropFeedback === 'queued' ? '↗' : '!'}
+        {:else}
+          {dropFeedback === 'sending' ? 'Sending link…' : dropFeedback === 'queued' ? 'Link queued' : 'Drop failed'}
+        {/if}
+      {:else if controls.values.compact}
         {#if buttonStatus === 'sending' || buttonStatus === 'sent'}&#8987;
         {:else if buttonStatus === 'success'}&#10003;
         {:else if buttonStatus === 'error'}!

@@ -56,6 +56,13 @@
           request: { origins: ['<all_urls>'] },
           tabId: parseTabId(query.get('tabId')),
         };
+      case 'history':
+        return {
+          title: 'Enable visited-link marking',
+          description: 'Allow gdluxx to add successfully submitted dropped links to your browser history. No page is opened. The browser grants general history access, but gdluxx only adds dropped URLs for this feature.',
+          buttonLabel: 'Grant history access',
+          request: { permissions: ['history'] },
+        };
       case 'cookies':
         return {
           title: 'Enable cookie sync',

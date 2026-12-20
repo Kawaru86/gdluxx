@@ -57,6 +57,19 @@ export function pickCustomDirectory(
   return undefined;
 }
 
+/** A linked page has not been loaded; never extract fallbacks or auto-fill from the source page. */
+export async function buildDroppedSendPayload(url: string): Promise<CurrentTabSendPayload> {
+  const manual = await loadCustomDirectory();
+  const siteToggle = await loadSiteDirectory();
+  const hostname = new URL(url).hostname;
+  return {
+    fallbackUrls: [],
+    fallbackSuppressedCount: 0,
+    customDirectory: pickCustomDirectory(manual, null, false),
+    siteDirectory: siteToggle.enabled && isValidSiteDirectory(hostname) ? hostname : undefined,
+  };
+}
+
 export async function buildCurrentTabSendPayload(
   pageUrl: string,
   fallbackLimit: number,

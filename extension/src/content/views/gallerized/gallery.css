@@ -443,8 +443,29 @@
 
 #gz-controls.gz-hover-reveal:hover,
 #gz-controls:has(:focus-visible),
-#gz-controls.gz-opacity-held {
+#gz-controls.gz-opacity-held,
+#gz-controls.gz-drag-visible {
   opacity: 1;
+}
+
+/* Drag feedback is temporary and never changes the current page's job status. */
+#gz-send-page.gz-drop-target {
+  outline: 2px dashed #85baff;
+  outline-offset: 3px;
+}
+#gz-send-page.gz-drop-hover {
+  outline: 3px solid #85baff;
+  outline-offset: 3px;
+  background: #304d85;
+  color: #fff;
+}
+#gz-send-page.gz-drop-queued {
+  background: #304d85;
+  color: #fff;
+}
+#gz-send-page.gz-drop-error {
+  background: #a32020;
+  color: #fff;
 }
 
 /* Touch devices cannot reliably reveal controls by hovering. */

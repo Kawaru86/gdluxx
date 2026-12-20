@@ -9,6 +9,8 @@
   -->
 
 <script lang="ts">
+  import { onMount } from 'svelte';
+  import browser from 'webextension-polyfill';
   import { Button } from '#components/ui';
   import { useFloatingControls } from '#utils/floatingControls.svelte';
   import type { HoverPreviewMode } from '#src/content/types';
@@ -29,6 +31,40 @@
     $props();
 
   const controls = useFloatingControls();
+  let historyGranted = $state(false);
+  let permissionError = $state('');
+  let permissionBusy = $state(false);
+
+  async function historyPermission(action: 'customHistoryPermissionStatus' | 'customGrantHistoryPermission' | 'customRevokeHistoryPermission'): Promise<void> {
+    try {
+      const response = await browser.runtime.sendMessage({ action }) as { success: boolean; message?: string; data?: { granted?: boolean } };
+      if (!response?.success) throw new Error(response?.message ?? 'Could not check browser history access');
+      historyGranted = response.data?.granted === true;
+      permissionError = '';
+    } catch (error) {
+      permissionError = String(error);
+    }
+  }
+
+  async function changeHistoryPermission(): Promise<void> {
+    permissionBusy = true;
+    try {
+      await historyPermission(historyGranted ? 'customRevokeHistoryPermission' : 'customGrantHistoryPermission');
+    } finally {
+      permissionBusy = false;
+    }
+  }
+
+  onMount(() => {
+    const refresh = () => { void historyPermission('customHistoryPermissionStatus'); };
+    refresh();
+    window.addEventListener('focus', refresh);
+    document.addEventListener('visibilitychange', refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      document.removeEventListener('visibilitychange', refresh);
+    };
+  });
   const allThemes = [
     'light',
     'dark',
@@ -91,6 +127,26 @@
         <input type="checkbox" class="toggle toggle-primary" checked={controls.values.compact}
           onchange={(event) => { const input = event.currentTarget; void controls.set('compact', input.checked); }} />
       </label>
+      <div class="divider my-1">Drag-and-drop downloads</div>
+      <label class="flex items-center justify-between gap-4">
+        <span>Enable drag-and-drop downloads</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={controls.values.dragDrop}
+          onchange={(event) => { void controls.set('dragDrop', event.currentTarget.checked); }} />
+      </label>
+      <label class="flex items-center justify-between gap-4">
+        <span>Mark dropped links as visited</span>
+        <input type="checkbox" class="toggle toggle-primary" checked={controls.values.markVisited}
+          disabled={!controls.values.dragDrop}
+          onchange={(event) => { void controls.set('markVisited', event.currentTarget.checked); }} />
+      </label>
+      <p class="text-sm">Records accepted dropped links in browser history without opening them. Requires optional history access; link colors depend on the browser and website.</p>
+      <div class="flex items-center justify-between gap-2">
+        <span class="text-sm">{historyGranted ? 'History access granted' : 'History access not granted'}</span>
+        <button type="button" class="btn btn-sm" disabled={permissionBusy} onclick={() => { void changeHistoryPermission(); }}>
+          {historyGranted ? 'Revoke history access' : 'Grant history access'}
+        </button>
+      </div>
+      {#if permissionError}<p class="text-error" role="alert">{permissionError}</p>{/if}
       <div class="divider my-1">Overlay opacity</div>
       <label class="flex items-center justify-between gap-4">
         <span>Automatically fade floating buttons</span>

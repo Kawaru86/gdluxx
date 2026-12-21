@@ -9,6 +9,7 @@
  */
 
 import { getValue, setValue } from './storage';
+import { normalizeServerUrl } from '#src/shared/serverUrl';
 
 export interface Settings {
   serverUrl: string;
@@ -127,17 +128,10 @@ export async function saveSettings(settings: Partial<Settings>): Promise<void> {
 }
 
 export function validateServerUrl(url: string): { valid: boolean; error?: string } {
-  if (!url || url.trim() === '') {
-    return { valid: false, error: 'Server URL is required' };
-  }
-
   try {
-    const parsed = new URL(url.trim());
-    if (!['http:', 'https:'].includes(parsed.protocol)) {
-      return { valid: false, error: 'Only HTTP and HTTPS URLs are supported' };
-    }
+    normalizeServerUrl(url);
     return { valid: true };
-  } catch {
-    return { valid: false, error: 'Invalid URL format' };
+  } catch (error) {
+    return { valid: false, error: error instanceof Error ? error.message : 'Invalid server URL' };
   }
 }

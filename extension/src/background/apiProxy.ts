@@ -10,6 +10,7 @@
 
 import type { ExtractionBundle } from '#src/content/types';
 import type { OptionalProfileField } from '#src/shared/extractionProfileFields';
+import { normalizeServerUrl } from '#src/shared/serverUrl';
 
 export interface ProfilesBundle {
   version: number;
@@ -145,17 +146,6 @@ const EXTRACTION_BACKUP_ENDPOINT = '/api/extension/extraction';
 const COOKIES_ENDPOINT = '/api/extension/cookies';
 const JOBS_ENDPOINT = '/api/extension/jobs';
 
-export function ensureHttpScheme(url: string): string {
-  if (url.startsWith('http://') || url.startsWith('https://')) {
-    return url;
-  }
-  return `https://${url}`;
-}
-
-function normalizeBaseUrl(url: string): string {
-  return url.replace(/\/$/, '');
-}
-
 async function parseJsonSafe<T>(response: Response): Promise<T | null> {
   try {
     return (await response.json()) as T;
@@ -165,7 +155,7 @@ async function parseJsonSafe<T>(response: Response): Promise<T | null> {
 }
 
 function buildUrl(baseUrl: string, endpoint: string): string {
-  return `${normalizeBaseUrl(ensureHttpScheme(baseUrl))}${endpoint}`;
+  return `${normalizeServerUrl(baseUrl)}${endpoint}`;
 }
 
 function networkError<T>(error: unknown): ProxyApiResult<T> {
@@ -196,7 +186,11 @@ function httpFailureResult<T>(
   if (response.status === 401 || response.status === 403) {
     return { success: false, status: response.status, error: payload?.error ?? authFallback };
   }
-  if (response.status === 0 || response.type === 'opaqueredirect') {
+  if (
+    response.status === 0 ||
+    response.type === 'opaqueredirect' ||
+    (response.status >= 300 && response.status < 400)
+  ) {
     return {
       success: false,
       status: response.status,
@@ -237,7 +231,7 @@ export async function proxyPing(
   try {
     const response = await fetch(buildUrl(serverUrl, PING_ENDPOINT), {
       method: 'POST',
-      redirect: 'follow',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,
@@ -298,7 +292,7 @@ export async function proxyCommand(
 
     const response = await fetch(buildUrl(serverUrl, COMMAND_ENDPOINT), {
       method: 'POST',
-      redirect: 'follow',
+      redirect: 'manual',
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${apiKey}`,

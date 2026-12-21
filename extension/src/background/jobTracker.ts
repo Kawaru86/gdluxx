@@ -10,11 +10,11 @@
 
 import {
   proxyJobsGet,
-  ensureHttpScheme,
   isEndpointAbsent,
   type BatchUrlResult,
   type JobStatusItem,
 } from '#src/background/apiProxy';
+import { normalizeServerUrl } from '#src/shared/serverUrl';
 import { expandJobResults } from '#src/shared/jobResults';
 import { pixivPage, validPixivIds } from '#src/shared/pixivCompletion';
 import { storePixivCompletions, type PixivCompletion } from '#src/background/pixivCompletion';
@@ -503,7 +503,11 @@ export async function handleNotificationClick(notificationId: string): Promise<v
   const serverUrl = typeof stored[SERVER_URL_KEY] === 'string' ? stored[SERVER_URL_KEY] : '';
 
   if (serverUrl) {
-    await browser.tabs.create({ url: `${ensureHttpScheme(serverUrl).replace(/\/$/, '')}/jobs` });
+    try {
+      await browser.tabs.create({ url: `${normalizeServerUrl(serverUrl)}/jobs` });
+    } catch {
+      // An old or invalid server setting must not open an unsafe URL.
+    }
   }
 
   await browser.notifications.clear(notificationId);

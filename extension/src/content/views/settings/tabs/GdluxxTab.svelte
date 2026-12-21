@@ -12,7 +12,7 @@
   import { onMount } from 'svelte';
   import browser from 'webextension-polyfill';
   import { Button, Info } from '#components/ui';
-  import type { Settings } from '#utils/settings';
+  import { validateServerUrl, type Settings } from '#utils/settings';
   import {
     EXTENSION_KNOWN_PROTOCOL_VERSION,
     getServerCompat,
@@ -121,11 +121,11 @@
         </div>
         {#if serverUrlError}
           <p class="text-error mx-2 mt-1 text-sm">
-            {settings.serverUrl ? 'Invalid URL format' : 'This field is required'}
+            {validateServerUrl(settings.serverUrl).error ?? 'Invalid server URL'}
           </p>
         {:else}
           <span class="text-base-content/60 mx-2 mt-1 block text-xs">
-            Enter the full URL/port to your gdluxx server
+            Use HTTPS for NAS and other remote servers. HTTP is allowed only on this computer (localhost).
           </span>
         {/if}
       </label>

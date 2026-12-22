@@ -12,6 +12,10 @@ import { spawn } from '@homebridge/node-pty-prebuilt-multiarch';
 import type { IPty } from '@homebridge/node-pty-prebuilt-multiarch';
 import { jobManager } from './jobManager';
 import { isPixivPage, PixivCompletionTracker } from './pixivCompletion';
+import {
+  preparePixivPostprocessorOverlay,
+  type PixivPostprocessorOverlay,
+} from './pixivPostprocessorOverlay';
 import { jobQueue } from './jobQueue';
 import { buildQueuedExecution, type QueuedExecutionInput } from './queuedExecution';
 import { serverLogger as logger } from '$lib/server/logger';
@@ -124,13 +128,27 @@ async function startGalleryDlCommand(
   cliArgs: string[],
   options?: GalleryDlCommandOptions,
 ): Promise<void> {
+  let overlay: PixivPostprocessorOverlay | undefined;
+  const cleanupOverlay = async () => {
+    try {
+      await overlay?.cleanup();
+    } catch {
+      logger.warn(`Could not remove temporary Pixiv configuration for job ${jobId}`);
+    }
+  };
   try {
     await assertConfigFileSafeForExecution();
 
     const argsWithCookies = await withCookieArgs([url], cliArgs);
     const artworkTracker = isPixivPage(url) ? new PixivCompletionTracker(jobId) : undefined;
+    if (artworkTracker) overlay = await preparePixivPostprocessorOverlay(PATHS.CONFIG_FILE);
     const processArgs = [
-      ...argsWithCookies, '--config', PATHS.CONFIG_FILE, ...(artworkTracker?.args ?? []), url,
+      ...argsWithCookies,
+      '--config',
+      PATHS.CONFIG_FILE,
+      ...(overlay ? ['--config', overlay.path] : []),
+      ...(artworkTracker?.args ?? []),
+      url,
     ];
 
     logger.info(
@@ -147,6 +165,7 @@ async function startGalleryDlCommand(
     });
 
     if (!(await attachProcess(jobId, ptyProcess))) {
+      await cleanupOverlay();
       return;
     }
     await jobManager.addOutput(jobId, 'info', `Process started with PID: ${ptyProcess.pid}`);
@@ -165,6 +184,7 @@ async function startGalleryDlCommand(
         exitCode: number;
         signal?: number | undefined;
       }): Promise<void> => {
+        await cleanupOverlay();
         logger.info(`Process for job ${jobId} exited with code ${exitCode}, signal ${signal}`);
 
         let handedOff = false;
@@ -207,6 +227,7 @@ async function startGalleryDlCommand(
       },
     );
   } catch (error) {
+    await cleanupOverlay();
     await reportStartFailure(jobId, error);
   }
 }

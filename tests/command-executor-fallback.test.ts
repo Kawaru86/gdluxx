@@ -64,6 +64,11 @@ vi.mock('$lib/server/jobs/configGuard', () => ({
   resetConfigGuardCache: vi.fn(),
 }));
 
+const prepareOverlayMock = vi.fn();
+vi.mock('$lib/server/jobs/pixivPostprocessorOverlay', () => ({
+  preparePixivPostprocessorOverlay: (...args: unknown[]) => prepareOverlayMock(...args),
+}));
+
 const { executeGalleryDlCommand } = await import('$lib/server/jobs/commandExecutor');
 
 interface ExitEvent {
@@ -109,6 +114,37 @@ describe('commandExecutor arming condition (fallback batch trigger)', () => {
     getJobMock.mockResolvedValue({ status: 'running' });
     getCookieFileForUrlMock.mockResolvedValue(null);
     spawnMock.mockImplementation(() => fakePty());
+    prepareOverlayMock.mockResolvedValue(undefined);
+  });
+
+  test('preserves Pixiv postprocessors by loading the overlay before Print and cleans up on exit', async () => {
+    const cleanup = vi.fn().mockResolvedValue(undefined);
+    prepareOverlayMock.mockResolvedValue({ path: '/tmp/private-overlay/config.json', cleanup });
+    const url = 'https://www.pixiv.net/en/artworks/123';
+    await executeGalleryDlCommand(url, []);
+    expect(spawnMock.mock.calls[0][1]).toEqual([
+      '--config',
+      expect.stringContaining('config.json'),
+      '--config',
+      '/tmp/private-overlay/config.json',
+      '--Print',
+      expect.stringContaining('after:GDLUXX_PIXIV_DONE_'),
+      url,
+    ]);
+    expect(cleanup).not.toHaveBeenCalled();
+    await exitHandlers[0]({ exitCode: 0 });
+    expect(cleanup).toHaveBeenCalledTimes(1);
+    expect(completeJobMock).toHaveBeenCalled();
+  });
+
+  test('cleans up Pixiv overlay on spawn failure', async () => {
+    const cleanup = vi.fn().mockResolvedValue(undefined);
+    prepareOverlayMock.mockResolvedValue({ path: '/tmp/private-overlay/config.json', cleanup });
+    spawnMock.mockImplementationOnce(() => {
+      throw new Error('spawn failed');
+    });
+    await executeGalleryDlCommand('https://www.pixiv.net/en/artworks/123', []);
+    expect(cleanup).toHaveBeenCalledTimes(1);
   });
 
   test('unsupported exit + non-empty fallbackUrls arms the batch: spawn is called a second time with the fallback URL', async () => {
